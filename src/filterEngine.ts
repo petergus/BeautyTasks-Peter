@@ -410,8 +410,9 @@ export function matchesTask(t: Task, c: FilterCriteria, today: string): boolean 
   // Projekte (einwertig, Basename): ✓ irgendeines / − keines. „Eingang" = nicht einsortiert
   // (kein Projekt ODER Inbox-Verweis) und matcht einen Inbox-Eintrag der Filterliste.
   const inbox = isInboxLink(t.project);
-  const pb = inbox ? null : baseName(t.project!);
-  const inList = (list: string[]): boolean => inbox ? list.some(isInboxName) : (pb !== null && list.includes(pb));
+  const legacy = t.legacyProjectName === undefined && t.project ? baseName(t.project) : t.legacyProjectName;
+  const inList = (list: string[]): boolean => inbox ? list.some(isInboxName)
+    : list.some((key) => key === t.project || (!!legacy && legacy.toLowerCase() === key.toLowerCase()));
   if (c.projects.length && !inList(c.projects)) return false;
   if (inList(c.projectsNot)) return false;
   // Unteraufgaben: eine Aufgabe MIT parent ist eine Unteraufgabe.
@@ -656,7 +657,7 @@ export function groupTasks(tasks: Task[], group: FilterGroup, today: string,
       if (tk.labels.length) for (const name of tk.labels) push("l:" + name, "#" + name, rankOf(name), 0, tk);
       else push("nolabel", t("no_label"), 0, 1, tk);
     } else {   // project – „nicht einsortiert" (kein Projekt ODER Inbox-Verweis) in EINEN Eingang-Bucket
-      if (tk.project && !isInboxLink(tk.project)) { const nm = baseName(tk.project); push("p:" + nm, "@" + projectDisplayName(nm), 1, 0, tk); }
+      if (tk.project && !isInboxLink(tk.project)) { push("p:" + tk.project, "@" + (tk.projectName ?? projectDisplayName(baseName(tk.project))), 1, 0, tk); }
       else push("noproject", t("nav_inbox"), 0, 1, tk);
     }
   }

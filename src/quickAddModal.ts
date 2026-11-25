@@ -8,8 +8,8 @@ import { Modal, Notice, setIcon } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { Priority, TaskStatus } from "./types";
 import { applyQuickEntry, emptyQuickEntryState, escapeTriggers, QuickEntryState } from "./quickEntry";
-import { createTaskNote, listProjectsAndAreas, knownProjectNames, isInboxLink } from "./taskService";
-import { t, projectDisplayName } from "./i18n";
+import { createTaskNote, listProjectsAndAreas, projectLabel, knownProjectNames, isInboxLink } from "./taskService";
+import { t } from "./i18n";
 import { tip } from "./tooltip";
 import { todayStr } from "./format";
 import { openPopover, popRow } from "./popover";
@@ -199,11 +199,11 @@ export class QuickAddModal extends Modal {
     this.projektBtn.empty();
     const { bereiche, projekte } = listProjectsAndAreas(this.app);
     const inbox = isInboxLink(this.f.project);   // kein Projekt ODER Verweis auf Inbox -> Eingang
-    const sel = inbox ? null : [...bereiche, ...projekte].find((p) => p.name === this.f.project);
+    const sel = inbox ? null : [...bereiche, ...projekte].find((p) => p.path === this.f.project);
     const ic = this.projektBtn.createSpan({ cls: "bt-projekt-ic" });
     setIcon(ic, inbox ? "inbox" : (sel?.icon ?? "folder"));
     if (sel?.color) ic.setCssStyles({ color: sel.color });
-    this.projektBtn.createSpan({ text: inbox ? t("nav_inbox") : projectDisplayName(this.f.project) });
+    this.projektBtn.createSpan({ text: inbox ? t("nav_inbox") : projectLabel(this.app, this.f.project, true) });
     const car = this.projektBtn.createSpan({ cls: "bt-projekt-car" }); setIcon(car, "chevron-down");
   }
 
@@ -214,10 +214,10 @@ export class QuickAddModal extends Modal {
       const pick = (name: string | null) => { this.f.project = name; this.nl.project = null; this.renderProjekt(); close(); };
       // Eingang = kein Projekt (Auswahl leert das Projekt-Feld).
       popRow(pop, "inbox", t("nav_inbox"), () => pick(null), isInboxLink(this.f.project));
-      const group = (title: string, items: { name: string; icon: string; color: string | null }[]) => {
+      const group = (title: string, items: { path: string; icon: string; color: string | null }[]) => {
         if (!items.length) return;
         pop.createDiv({ cls: "bt-pop-head", text: title });
-        for (const it of items) popRow(pop, it.icon, it.name, () => pick(it.name), this.f.project === it.name, it.color ?? undefined);
+        for (const it of items) popRow(pop, it.icon, projectLabel(this.app, it.path, true), () => pick(it.path), this.f.project === it.path, it.color ?? undefined);
       };
       group(t("group_area"), bereiche);
       group(t("group_project"), projekte);

@@ -1,10 +1,10 @@
-import { App, Component, TFile } from "obsidian";
+import { App, Component, TFile, TFolder, Vault } from "obsidian";
 import { Task, Priority, BeautyTasksSettings } from "./types";
-import { archivedProjectNames, isInboxName, isProjectType, resolveProjectPath, baseName, isUnderFolder, folderPrefix, isUnderPrefix } from "./taskService";
+import { archivedProjectPaths, isInboxName, isProjectType, resolveProjectPath, projectLabel, uniqueProjectBasename, allProjItems, baseName, isUnderFolder, folderPrefix, isUnderPrefix } from "./taskService";
 import { isKnownStatus, isOpen, isDone, isTrashed, firstOpenStatus } from "./statuses";
 import { titleKey, fmTitle, firstH1, resolveTitle } from "./taskTitle";
 import { fieldKey, labelKey } from "./fieldNames";
-import { clearScanCaches } from "./scanCache";
+import { clearScanCaches, noteScanChanged, noteScanGone } from "./scanCache";
 import { orderChain, severReferences, agendaDate, isOverdueTask, isTodayTask, isUpcomingTask } from "./filterEngine";   // umgekehrt nur `import type` – kein Laufzeit-Zyklus
 
 const PRIO = new Set<string>(["highest", "high", "medium", "normal", "low", "lowest"]);
@@ -48,11 +48,9 @@ export class TaskIndex extends Component {
   private subs = new Set<() => void>();
   private timer: number | null = null;
   private archivedDirty = true;                 // neu berechnen, sobald sich etwas geändert hat
-  private archivedSet = new Set<string>();       // Basenamen (lowercase) archivierter Projekte
-  // Auflösungs-Karte für project-Verweise. Bewusst NUR bei Projekt-/Bereichs-Änderungen neu gebaut
-  // (nicht bei jeder Aufgaben-Änderung) -> projectLink ist O(1)-Lookup ohne Vault-Scan pro Bearbeitung.
-  private projPathDirty = true;
-  private projPathSet = new Map<string, string>(); // lowercase Basename -> Pfad der Projekt-/Bereichs-Notiz
+  private archivedSet = new Set<string>();       // Pfade archivierter Projekte
+  // Project membership changes also affect links in tasks whose own metadata was untouched.
+  private projectPaths = new Set<string>();
   /** Wurde der Index MINDESTENS EINMAL aufgebaut? Vorher ist er nicht leer, sondern UNBEKANNT –
    *  wer daraus „dieser Vault hat nichts davon" schließt, irrt (s. ready). */
   // Aufbereitete Ordner-Präfixe samt ihrer Rohwerte (s. syncPrefixes).
@@ -67,13 +65,12 @@ export class TaskIndex extends Component {
   private wired = false;
 
   // ── Abfrage-Cache ────────────────────────────────────────────────────────────────────────
-  // open() filtert über ALLE Aufgaben und schlägt dabei je Aufgabe den Projekt-Basename nach
-  // (String-Split + toLowerCase). Eine einzige Nav-Zeichnung ruft open() rund 30-mal auf (je
+  // open() filtert über ALLE Aufgaben und prüft je Aufgabe den Projektpfad. Eine einzige Nav-Zeichnung ruft open() rund 30-mal auf (je
   // Projekt, Label, Filter und View-Zähler) – das sind Tausende identischer Durchläufe für Zahlen,
   // die sich zwischendurch gar nicht ändern können. Der Cache wird bei JEDER Mutation verworfen;
   // die Aufrufer mutieren die Ergebnisse nicht (sie filtern/sortieren stets in Kopien).
   private openCache: Task[] | null = null;
-  private projectCache: Map<string, Task[]> | null = null;   // Projekt-Basename -> offene Aufgaben
+  private projectCache: Map<string, Task[]> | null = null;   // Projektpfad -> offene Aufgaben
   private labelCache: Map<string, Task[]> | null = null;     // Label -> offene Aufgaben
   private orderKeyCache: Map<string, number[]> | null = null;   // Pfad -> Positionskette (s. orderKey)
   private childCache: Map<string, Task[]> | null = null;     // Eltern-Pfad -> Unteraufgaben (s. byParentMap)
@@ -134,32 +131,34 @@ export class TaskIndex extends Component {
     if (tpl !== this.tplRaw) { this.tplRaw = tpl; this.tplPrefix = folderPrefix(tpl); }
   }
 
-  /** Basenamen archivierter Projekte, gecacht bis zur nächsten Änderung (notify setzt dirty). */
+  /** Pfade archivierter Projekte, gecacht bis zur nächsten Änderung (notify setzt dirty). */
   private archivedProjects(): Set<string> {
-    if (this.archivedDirty) { this.archivedSet = archivedProjectNames(this.app); this.archivedDirty = false; }
+    if (this.archivedDirty) { this.archivedSet = archivedProjectPaths(this.app); this.archivedDirty = false; }
     return this.archivedSet;
   }
 
-  /** lowercase Basename -> Pfad der Projekt-/Bereichs-Notiz. Neu berechnet NUR wenn projPathDirty
-   *  (gesetzt bei Projekt-/Bereichs-Änderungen), nicht bei Aufgaben-Änderungen. Damit ist die
-   *  project-Auflösung in parse() ein reiner Map-Lookup ohne wiederholten Vault-Scan. */
-  private projectPaths(): Map<string, string> {
-    if (this.projPathDirty) {
-      const m = new Map<string, string>();
-      for (const f of this.app.vault.getMarkdownFiles()) {
-        const ty: unknown = this.app.metadataCache.getFileCache(f)?.frontmatter?.[fieldKey("type")];
-        if (isProjectType(ty)) m.set(f.basename.toLowerCase(), f.path);
+  refreshProjects(): void {
+    this.projectPaths = new Set(allProjItems(this.app).map((item) => item.path));
+    for (const [path, task] of this.byPath) {
+      const file = this.app.vault.getAbstractFileByPath(path);
+      if (!(file instanceof TFile)) continue;
+      const fm = this.app.metadataCache.getFileCache(file)?.frontmatter;
+      const next = this.projectFields(file, fm?.project);
+      if (task.project !== next.project || task.projectName !== next.projectName
+          || task.legacyProjectName !== next.legacyProjectName) {
+        this.byPath.set(path, { ...task, ...next });
       }
-      this.projPathSet = m; this.projPathDirty = false;
     }
-    return this.projPathSet;
+    this.notify();
   }
 
-  /** War dieser Pfad zuletzt eine Projekt-/Bereichs-Notiz? Zum Invalidieren der Karte, wenn eine
-   *  solche Notiz gelöscht wird oder aufhört, Projekt zu sein. */
-  private isMappedProjectPath(path: string): boolean {
-    for (const p of this.projPathSet.values()) if (p === path) return true;
-    return false;
+  private projectFields(file: TFile, value: unknown): Pick<Task, "project" | "projectName" | "legacyProjectName"> {
+    const project = resolveProjectPath(this.app, value, file.path);
+    return {
+      project,
+      projectName: project ? projectLabel(this.app, project, true) : undefined,
+      legacyProjectName: project ? uniqueProjectBasename(this.app, project) : null,
+    };
   }
 
   /**
@@ -183,6 +182,7 @@ export class TaskIndex extends Component {
     // Metadaten-Cache. Dann darf auch kein gemerkter Vault-Durchlauf stehenbleiben – nach einem
     // Feldnamen-Wechsel sucht er sonst weiter unter dem alten Schlüssel (s. scanCache).
     clearScanCaches();
+    this.projectPaths = new Set(allProjItems(this.app).map((item) => item.path));
     const alle = this.app.vault.getMarkdownFiles();
     const files = this.scope.restrictTo ? alle.filter((f) => this.inScope(f.path)) : alle;
     for (const f of files) this.upsert(f, false, true);   // Frontmatter sofort, Body separat (s. u.)
@@ -201,7 +201,14 @@ export class TaskIndex extends Component {
     this.wired = true;
 
     const { metadataCache: mc, vault } = this.app;
-    this.registerEvent(mc.on("changed", (f) => this.upsert(f)));
+    this.registerEvent(mc.on("changed", (f) => {
+      const type: unknown = mc.getFileCache(f)?.frontmatter?.[fieldKey("type")];
+      if (this.projectPaths.has(f.path) || isProjectType(type)) {
+        noteScanChanged(this.app, f);
+        this.refreshProjects();
+      }
+      this.upsert(f);
+    }));
     // Sicherheitsnetz gegen einen kalten Metadaten-Cache: `onLayoutReady` sagt NICHTS darüber, ob
     // Obsidian mit dem Indizieren fertig ist – das ist ein eigenes Ereignis ("resolved": „Called
     // when all files has been resolved", obsidian.d.ts). War der Cache beim Aufbau noch kalt,
@@ -222,8 +229,7 @@ export class TaskIndex extends Component {
     }));
     this.registerEvent(vault.on("delete", (f) => {
       if (!(f instanceof TFile) || f.extension !== "md") return;
-      const wasProject = this.isMappedProjectPath(f.path);
-      if (wasProject) this.projPathDirty = true;   // gelöschtes Projekt -> Auflösungs-Karte neu bauen
+      const wasProject = this.projectPaths.has(f.path);
       this.remove(f.path);                          // war es eine Aufgabe: raus + gemeldet
       // Aufgaben, die auf die gelöschte Notiz zeigten (Projekt ODER Eltern-Aufgabe), SOFORT umhängen:
       // parse() läuft beim Löschen des Verweisziels nicht von allein, der aufgelöste Pfad bliebe
@@ -231,11 +237,27 @@ export class TaskIndex extends Component {
       // unabhängig davon, wann der Metadaten-Cache nachzieht.
       const severed = severReferences([...this.byPath.values()], f.path);
       for (const t of severed) this.byPath.set(t.path, t);
-      if (wasProject || severed.length) this.notify();
+      if (wasProject) { noteScanGone(f.path); this.refreshProjects(); }
+      else if (severed.length) this.notify();
     }));
     this.registerEvent(vault.on("rename", (f, old) => {
       this.remove(old, false);
-      if (f instanceof TFile) this.upsert(f, false);
+      if (f instanceof TFile) {
+        this.upsert(f, false);
+        if (this.projectPaths.has(old) || isProjectType(mc.getFileCache(f)?.frontmatter?.[fieldKey("type")])) {
+          noteScanGone(old);
+          noteScanChanged(this.app, f);
+          this.refreshProjects();
+        }
+      } else if (f instanceof TFolder) {
+        Vault.recurseChildren(f, (child) => {
+          if (!(child instanceof TFile)) return;
+          this.remove(old + child.path.slice(f.path.length), false);
+          this.upsert(child, false);
+        });
+        noteScanGone(old);
+        this.refreshProjects();
+      }
       this.notify();
     }));
     this.notify();
@@ -250,17 +272,6 @@ export class TaskIndex extends Component {
     if (this.scope.restrictTo && !this.inScope(f.path)) { this.remove(f.path, notify); return; }
     const t = this.parse(f);
     if (!t) {
-      // Keine Aufgabe – aber PROJEKT-/BEREICHS-Notizen beeinflussen den Index trotzdem: ihr
-      // `status: archived` steuert open(), die Zähler und die Suche. remove() steigt bei einer
-      // Nicht-Aufgabe sofort aus (der Pfad steht ja nicht im Index) und würde weder den Cache
-      // verwerfen noch melden – der Archiv-Zustand bliebe veraltet, bis zufällig etwas anderes
-      // eine Meldung auslöst. Deshalb hier gezielt anstoßen.
-      const type: unknown = this.app.metadataCache.getFileCache(f)?.frontmatter?.[fieldKey("type")];
-      // Ist die Notiz ein Projekt/Bereich ODER war sie es zuletzt (type gerade entfernt)? Dann
-      // die Auflösungs-Karte neu bauen lassen und die Views anstoßen (Archiv/Zähler/Zuordnung).
-      const proj = isProjectType(type) || this.isMappedProjectPath(f.path);
-      if (proj) this.projPathDirty = true;
-      if (notify && proj) this.notify();
       this.remove(f.path, notify);
       return;
     }
@@ -334,9 +345,8 @@ export class TaskIndex extends Component {
       duration: asNum(fm.duration),
       sortOrder: asNum(fm.sort_order),
       start: asDate(fm.start),
-      // Projekt über den Basenamen gegen echte Projekt-/Bereichs-Notizen (immun gegen gleichnamige
-      // Fremd-Notizen, s. resolveProjectPath). `parent` bleibt beim generischen Link-Resolver.
-      project: resolveProjectPath(fm.project, this.projectPaths()),
+      // Projektpfade werden separat validiert; parent bleibt beim generischen Link-Resolver.
+      ...this.projectFields(f, fm.project),
       parent: link(fm.parent),
       labels: Array.isArray(fm[labelKey()]) ? (fm[labelKey()] as unknown[]).map(String) : [],
       description: typeof fm.description === "string" ? fm.description : "",
@@ -369,7 +379,7 @@ export class TaskIndex extends Component {
     if (this.openCache) return this.openCache;
     const archived = this.archivedProjects();
     this.openCache = this.all().filter((t) => isOpen(t.status)
-      && !(t.project && archived.has(baseName(t.project).toLowerCase())));
+      && !(t.project && archived.has(t.project)));
     return this.openCache;
   }
   /** Alle Aufgaben außer denen aus archivierten Projekten – JEDEN Status, auch erledigte und
@@ -377,11 +387,11 @@ export class TaskIndex extends Component {
    *  gewählten Status, was sichtbar ist, nicht eine vorgelagerte Auswahl (s. applyFilter). */
   unarchived(): Task[] {
     const archived = this.archivedProjects();
-    return this.all().filter((t) => !(t.project && archived.has(baseName(t.project).toLowerCase())));
+    return this.all().filter((t) => !(t.project && archived.has(t.project)));
   }
-  /** True, wenn das Projekt (Basename) archiviert ist – für Ansichten/Zähler, die all() nutzen. */
+  /** True, wenn das Projekt archiviert ist – für Ansichten/Zähler, die all() nutzen. */
   isProjectArchived(project: string | null | undefined): boolean {
-    return !!project && this.archivedProjects().has(baseName(project).toLowerCase());
+    return !!project && this.archivedProjects().has(project);
   }
   // Zeit-Ansichten: Platzierung nach agendaDate (Fälligkeit, ersatzweise Deadline) und
   // Überfälligkeit nach beiden Feldern – die EINE Regel steht in filterEngine.
@@ -400,14 +410,13 @@ export class TaskIndex extends Component {
     return this.all().filter((t) => isTrashed(t.status))
       .sort((a, b) => (b.cancelled ?? "").localeCompare(a.cancelled ?? ""));
   }
-  /** Offene Aufgaben je Projekt-Basename – EINMAL gruppiert statt je Projekt ein Vollscan.
-   *  (Basename, weil gleichnamige Notizen verschiedene Pfade haben können.) */
+  /** Offene Aufgaben je Projektpfad – EINMAL gruppiert statt je Projekt ein Vollscan. */
   private byProjectMap(): Map<string, Task[]> {
     if (this.projectCache) return this.projectCache;
     const m = new Map<string, Task[]>();
     for (const t of this.open()) {
       if (!t.project) continue;
-      const name = baseName(t.project);
+      const name = t.project;
       const arr = m.get(name);
       if (arr) arr.push(t); else m.set(name, [t]);
     }
@@ -415,7 +424,7 @@ export class TaskIndex extends Component {
     return m;
   }
   byProject(path: string): Task[] {
-    return this.byProjectMap().get(baseName(path)) ?? [];
+    return this.byProjectMap().get(path) ?? [];
   }
 
   /** ALLE Aufgaben eines Projekts/Bereichs – JEDER Status (auch erledigt/abgebrochen) UND auch aus
@@ -423,8 +432,7 @@ export class TaskIndex extends Component {
    *  offen, ohne Archiv) und darf hier NICHT verwendet werden, sonst blieben erledigte bzw. alle
    *  Aufgaben archivierter Projekte beim Löschen unberücksichtigt. */
   allInProject(path: string): Task[] {
-    const name = baseName(path);
-    return this.all().filter((t) => t.project != null && baseName(t.project) === name);
+    return this.all().filter((t) => t.project === path);
   }
 
   /** Eingang, ALLE Status (fürs Board): „nicht einsortiert" = alter `[[Inbox]]`-Verweis ODER

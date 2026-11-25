@@ -114,7 +114,7 @@ export function rowPlan(i: RowPlanInput): RowPlan {
     const inbox = isInboxLink(t.project);
     const name = inbox ? null : baseName(t.project!);
     const zeigen = inbox ? i.hideProject !== NO_PROJECT : name !== i.hideProject;
-    if (zeigen) backlink = { inbox, text: inbox ? "" : projectDisplayName(name) };
+    if (zeigen) backlink = { inbox, text: inbox ? "" : (t.projectName ?? projectDisplayName(name)) };
   }
 
   return {

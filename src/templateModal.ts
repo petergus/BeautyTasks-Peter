@@ -1,13 +1,13 @@
 import { Modal, Notice, setIcon } from "obsidian";
 import { PromptModal } from "./confirmModal";
 import type BeautyTasksPlugin from "./main";
-import { baseName, isInboxLink, listProjectsAndAreas } from "./taskService";
+import { isInboxLink, listProjectsAndAreas, projectLabel } from "./taskService";
 import { openPopover, popRow } from "./popover";
 import { openDatePicker } from "./datePicker";
 import { dateOf, formatDate, todayStr } from "./format";
 import { AnchorMode } from "./templatePlan";
 import { applyTemplate, createEmptyTemplate, listTemplates, refreshTemplates, TemplateInfo } from "./templateService";
-import { t, projectDisplayName } from "./i18n";
+import { t } from "./i18n";
 
 /**
  * Die zwei Dialoge der Vorlagen: eine auswählen und eine anwenden.
@@ -72,7 +72,7 @@ export class ApplyTemplateModal extends Modal {
     // Ziel wie beim letzten Mal; wo man gerade steht, ist demgegenüber Zufall. `tpl.root.project`
     // ist bereits ein aufgelöster Pfad – gibt es das Projekt nicht mehr, steht dort null und die
     // nächste Stufe greift.
-    const gemerkt = tpl.root.project ? baseName(tpl.root.project) : null;
+    const gemerkt = tpl.root.project;
     this.project = gemerkt ?? defaultProject;
 
     // Projektvorlage, und es gibt bereits ein Projekt ODER einen Bereich mit ihrem Namen? Dann
@@ -84,8 +84,8 @@ export class ApplyTemplateModal extends Modal {
     // (s. resolveProjectPath).
     if (tpl.kind === "project") {
       const { bereiche, projekte } = listProjectsAndAreas(plugin.app);
-      const treffer = [...bereiche, ...projekte].find((p) => p.name.toLowerCase() === tpl.name.toLowerCase());
-      if (treffer) { this.makeNew = false; this.project = treffer.name; }
+      const matches = [...bereiche, ...projekte].filter((p) => p.name.toLowerCase() === tpl.name.toLowerCase());
+      if (matches.length === 1) { this.makeNew = false; this.project = matches[0].path; }
     }
   }
 
@@ -213,11 +213,11 @@ export class ApplyTemplateModal extends Modal {
     this.projektBtn.empty();
     const { bereiche, projekte } = listProjectsAndAreas(this.app);
     const inbox = isInboxLink(this.project);
-    const sel = inbox ? null : [...bereiche, ...projekte].find((p) => p.name === this.project);
+    const sel = inbox ? null : [...bereiche, ...projekte].find((p) => p.path === this.project);
     const ic = this.projektBtn.createSpan({ cls: "bt-projekt-ic" });
     setIcon(ic, inbox ? "inbox" : (sel?.icon ?? "folder"));
     if (sel?.color) ic.setCssStyles({ color: sel.color });
-    this.projektBtn.createSpan({ text: inbox ? t("nav_inbox") : projectDisplayName(this.project) });
+    this.projektBtn.createSpan({ text: inbox ? t("nav_inbox") : projectLabel(this.app, this.project, true) });
     const car = this.projektBtn.createSpan({ cls: "bt-projekt-car" });
     setIcon(car, "chevron-down");
   }
@@ -228,10 +228,10 @@ export class ApplyTemplateModal extends Modal {
       const { bereiche, projekte } = listProjectsAndAreas(this.app);
       const pick = (name: string | null): void => { this.project = name; this.renderProjekt(); close(); };
       popRow(pop, "inbox", t("nav_inbox"), () => pick(null), isInboxLink(this.project));
-      const group = (title: string, items: { name: string; icon: string; color: string | null }[]): void => {
+      const group = (title: string, items: { path: string; icon: string; color: string | null }[]): void => {
         if (!items.length) return;
         pop.createDiv({ cls: "bt-pop-head", text: title });
-        for (const it of items) popRow(pop, it.icon, it.name, () => pick(it.name), this.project === it.name, it.color ?? undefined);
+        for (const it of items) popRow(pop, it.icon, projectLabel(this.app, it.path, true), () => pick(it.path), this.project === it.path, it.color ?? undefined);
       };
       group(t("group_area"), bereiche);
       group(t("group_project"), projekte);

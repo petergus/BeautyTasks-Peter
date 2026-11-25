@@ -596,7 +596,7 @@ function renderUnscheduled(body: HTMLElement, plugin: BeautyTasksPlugin, add: Ca
       const titleEl = inner.createSpan({ cls: "bt-calview-panel-card-title", text: tk.title });
       tipWhenClipped(card, titleEl, tk.title);
       // „Nicht einsortiert" (kein Projekt oder Inbox-Verweis) -> @Eingang, sonst @Projekt.
-      const proj = isInboxLink(tk.project) ? t("nav_inbox") : projectDisplayName(projectBase(tk.project!));
+      const proj = isInboxLink(tk.project) ? t("nav_inbox") : (tk.projectName ?? projectDisplayName(projectBase(tk.project!)));
       inner.createSpan({ cls: "bt-calview-panel-card-proj", text: "@" + proj });
       dragSource(card, tk);
     }

@@ -1,4 +1,4 @@
-import { Plugin, Notice, TFile, TAbstractFile, WorkspaceLeaf, WorkspaceParent, PaneType, Platform, moment, setIcon, addIcon } from "obsidian";
+import { Plugin, Notice, TFile, TFolder, Vault, TAbstractFile, WorkspaceLeaf, WorkspaceParent, PaneType, Platform, moment, setIcon, addIcon } from "obsidian";
 import { BeautyTasksSettings, Task, TaskStatus, Priority, StoredStatus, StatusKind, NavSection, NavSortMode, ChipId, ChipTier, CalEvent, DeviceState, DEFAULT_DEVICE_STATE } from "./types";
 import { isDone, initStatuses, ensureStatusInvariants, firstOpenStatus, firstDoneStatus, firstCancelledStatus, isTrashed, DEFAULT_STATUSES, statusLabel } from "./statuses";
 import { schemaVersionOf, pendingSteps, nextSchemaVersion } from "./schema";
@@ -16,7 +16,7 @@ import { PageRef, pageInfo, samePage } from "./pageCtx";
 import { activePlanTabs, pageNoteFile, openDailyNote, forceListLeft, NOTE_ICON, DAILY_ICON } from "./planTabs";
 import { TaskModal } from "./taskModal";
 import { QuickAddModal } from "./quickAddModal";
-import { createTaskNote, transitionStamps, createProjectNote, setProjectType, setProjectArchived, setNavHidden, setProjectColor, setProjectDescription, renameProjectNote, deleteProjectNote, normalizeLabel, listManaged, listProjectsAndAreas, ensureCanonicalFm, isUnderFolder, INBOX_KEY, inboxNotePath, isInboxName, ProjItem, baseName, DuplicateOpts, ChildSource } from "./taskService";
+import { createTaskNote, transitionStamps, createProjectNote, setProjectType, setProjectArchived, setNavHidden, setProjectColor, setProjectDescription, renameProjectNote, deleteProjectNote, normalizeLabel, listManaged, listProjectsAndAreas, ensureCanonicalFm, setProjectNaming, projectWikiLink, projectLinkTarget, isUnderFolder, INBOX_KEY, inboxNotePath, isInboxName, ProjItem, baseName, DuplicateOpts, ChildSource } from "./taskService";
 import { splitContent, isDocumentBody, hasOwnContent, ensureNoteLinkLog, writeDescription, writeLog, parseDetailLog, nowLogTs, LOG_HEADING } from "./detailLog";
 import { titleKey, fmTitle, firstH1, findH1Line, findH1LineInBody, titleToStore, dropHeadingLine } from "./taskTitle";
 import { FieldId, fieldKey, initFieldNames, allFieldNames, isTypeRenameTarget, labelKey } from "./fieldNames";
@@ -104,6 +104,7 @@ export default class BeautyTasksPlugin extends Plugin {
   async onload(): Promise<void> {
     registerIcons();
     await this.loadSettings();
+    setProjectNaming(this.app, this.settings);
     this.applyLocale();                        // "auto" folgt Obsidian; sonst EN (Kanon) / DE
     this.applyFontSizes();                     // überschreibbare Textgrößen als body-CSS-Variablen
     this.applyColors();                        // vom Nutzer gewählte Meta-Farben als body-CSS-Variablen
@@ -309,7 +310,10 @@ export default class BeautyTasksPlugin extends Plugin {
     this.registerEvent(vault.on("create", (f) => { if (f instanceof TFile && f.extension === "md") clearScanCaches(); }));
     this.registerEvent(vault.on("delete", (f) => noteScanGone(f.path)));
     // Umbenennen: unter dem alten Pfad ist sie weg, unter dem neuen (mit neuem Namen!) da.
-    this.registerEvent(vault.on("rename", (f, old) => { noteScanGone(old); if (f instanceof TFile) noteScanChanged(this.app, f); }));
+    this.registerEvent(vault.on("rename", (f, old) => {
+      noteScanGone(old);
+      if (f instanceof TFile) noteScanChanged(this.app, f);
+    }));
   }
 
   /** Alle offenen Dashboard-Tabs. */
@@ -1348,64 +1352,81 @@ export default class BeautyTasksPlugin extends Plugin {
   }
 
   // ── Referenz-Integrität beim Umbenennen (nativ ODER Plugin, setting-unabhängig) ──
-  /** Wikilink/Klartext → Basename (ohne .md); null, wenn kein String. */
-  private wikiBase(v: unknown): string | null {
-    if (typeof v !== "string") return null;
-    const m = v.match(/\[\[([^\]|]+)(?:\|[^\]]+)?\]\]/);
-    const raw = (m ? m[1] : v).trim();
-    return raw ? raw.split("/").pop()!.replace(/\.md$/i, "") : null;
-  }
-  /** Reagiert auf jedes Umbenennen einer verwalteten Notiz und zieht alle Referenzen selbst nach. */
+  /** Reagiert auf jedes Umbenennen einer verwalteten Notiz und zieht ihre Referenzen nach. */
   private async onNoteRenamed(file: TAbstractFile, oldPath: string): Promise<void> {
-    if (!(file instanceof TFile) || file.extension !== "md") return;
-    const type = this.app.metadataCache.getFileCache(file)?.frontmatter?.[fieldKey("type")] as unknown;
-    if (type !== "project" && type !== "area" && type !== "filter" && type !== "task") return;
+    const moves = new Map<string, { file: TFile; type: string }>();
+    const add = (entry: TAbstractFile, previousPath: string): void => {
+      if (!(entry instanceof TFile) || entry.extension !== "md") return;
+      const type: unknown = this.app.metadataCache.getFileCache(entry)?.frontmatter?.[fieldKey("type")];
+      if (type === "project" || type === "area" || type === "filter" || type === "task" || type === "template") {
+        moves.set(previousPath, { file: entry, type });
+      }
+    };
+    if (file instanceof TFolder) Vault.recurseChildren(file, (child) =>
+      add(child, oldPath + child.path.slice(file.path.length)));
+    else add(file, oldPath);
+    if (!moves.size) return;
 
-    const oldBase = oldPath.split("/").pop()!.replace(/\.md$/i, "");
-    const newBase = file.basename;
-
-    if (type !== "task" && oldPath !== file.path) this.remapNavOrder(oldPath, file.path);   // navOrder ist pfadbasiert
-    // Offene Tabs auf den neuen Pfad umhängen – sonst zeigte der Tab ins Leere. Aufgaben haben
-    // keine eigene Seite, für sie ist hier nichts zu tun.
-    if (type !== "task") {
-      const moved: PageRef["kind"] = type === "filter" ? "filter" : "project";
-      for (const v of this.mainViews()) if (samePage(v.page, { kind: moved, key: oldPath })) v.openPage({ kind: moved, key: file.path });
+    const tasks = [...this.index.all(), ...this.templates.all()];
+    const projects = new Map<string, string>();
+    const legacyProjects = new Map<string, string>();
+    const { active, archived } = listManaged(this.app);
+    const previousProjects = new Set([...active, ...archived].map((p) => p.path));
+    for (const [old, entry] of moves) {
+      if (entry.type !== "project" && entry.type !== "area") continue;
+      previousProjects.delete(entry.file.path);
+      previousProjects.add(old);
+    }
+    for (const [old, { file: next, type }] of moves) {
+      if (old === next.path || type === "task" || type === "template") continue;
+      this.remapNavOrder(old, next.path);
+      const kind: PageRef["kind"] = type === "filter" ? "filter" : "project";
+      for (const v of this.mainViews()) if (samePage(v.page, { kind, key: old })) v.openPage({ kind, key: next.path });
+      if (kind === "project") {
+        projects.set(old, next.path);
+        const base = baseName(old).toLowerCase();
+        if ([...previousProjects].filter((path) => baseName(path).toLowerCase() === base).length === 1) {
+          legacyProjects.set(base, next.path);
+        }
+      }
     }
 
-    if (oldBase !== newBase) {
-      if (type === "project" || type === "area") await this.remapListRefs(oldBase, newBase);
-      else if (type === "task") await this.remapParentRefs(oldBase, newBase);
+    // Snapshot the index before the vault listener drops old paths. Match the live property
+    // again when writing, since Obsidian or another edit can have already updated the link.
+    for (const task of tasks) {
+      const projectMove = task.project ? projects.get(task.project) : undefined;
+      const parentMove = task.parent ? moves.get(task.parent)?.file.path : undefined;
+      if (!projectMove && !parentMove) continue;
+      const current = moves.get(task.path)?.file ?? this.app.vault.getAbstractFileByPath(task.path);
+      if (!(current instanceof TFile)) continue;
+      await this.app.fileManager.processFrontMatter(current, (fm: Record<string, unknown>) => {
+        const update = (key: "project" | "parent", from: string | null, to: string | undefined): void => {
+          const oldTarget = projectLinkTarget(fm[key]);
+          if (!from || !to || !oldTarget) return;
+          const oldPathWithoutExtension = from.replace(/\.md$/i, "");
+          if (oldTarget !== from && oldTarget !== oldPathWithoutExtension
+              && (oldTarget.includes("/") || baseName(oldTarget).toLowerCase() !== baseName(from).toLowerCase())) return;
+          if (oldTarget === to) return;
+          fm[key] = (fm[key] as string).replace("[[" + oldTarget, "[[" + to);
+        };
+        update("project", task.project, projectMove);
+        update("parent", task.parent, parentMove);
+      });
+    }
+    if (projects.size) {
+      const remap = (key: string): string => projects.get(key) ?? legacyProjects.get(key.toLowerCase()) ?? key;
+      const update = (fm: Record<string, unknown>): void => {
+        for (const key of ["projects", "projects_not"]) {
+          if (Array.isArray(fm[key])) fm[key] = [...new Set((fm[key] as unknown[]).map(String).map(remap))];
+        }
+      };
+      for (const filter of listFilters(this.app)) {
+        if (![...filter.criteria.projects, ...filter.criteria.projectsNot].some((key) => remap(key) !== key)) continue;
+        const target = moves.get(filter.path)?.file ?? this.app.vault.getAbstractFileByPath(filter.path);
+        if (target instanceof TFile) await this.app.fileManager.processFrontMatter(target, update);
+      }
     }
     this.renderAll();
-  }
-  /** Projekt/Bereich umbenannt: Aufgaben-`project` (Wikilink) UND Filter-`projects` (Klartext) nachziehen. */
-  private async remapListRefs(oldBase: string, newBase: string): Promise<void> {
-    for (const task of this.index.all()) {
-      if (this.wikiBase(task.project) !== oldBase) continue;
-      const f = this.app.vault.getAbstractFileByPath(task.path);
-      if (f instanceof TFile) await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => {
-        if (this.wikiBase(fm.project) === oldBase) fm.project = "[[" + newBase + "]]";
-      });
-    }
-    for (const fl of listFilters(this.app)) {
-      if (!fl.criteria.projects.includes(oldBase) && !fl.criteria.projectsNot.includes(oldBase)) continue;
-      const f = this.app.vault.getAbstractFileByPath(fl.path);
-      if (f instanceof TFile) await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => {
-        for (const key of ["projects", "projects_not"]) {
-          if (Array.isArray(fm[key])) fm[key] = [...new Set((fm[key] as unknown[]).map(String).map((x) => (x === oldBase ? newBase : x)))];
-        }
-      });
-    }
-  }
-  /** Aufgabe umbenannt: `parent`-Referenzen der Unteraufgaben nachziehen. */
-  private async remapParentRefs(oldBase: string, newBase: string): Promise<void> {
-    for (const task of this.index.all()) {
-      if (this.wikiBase(task.parent) !== oldBase) continue;
-      const f = this.app.vault.getAbstractFileByPath(task.path);
-      if (f instanceof TFile) await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => {
-        if (this.wikiBase(fm.parent) === oldBase) fm.parent = "[[" + newBase + "]]";
-      });
-    }
   }
   /** navOrder-Schlüssel (Pfad) von alt → neu umhängen (project/area/filter). */
   private remapNavOrder(oldPath: string, newPath: string): void {
@@ -2152,7 +2173,7 @@ export default class BeautyTasksPlugin extends Plugin {
     const page = pageInfo(ctx.page);
     // Kalender-Tagesansicht: der angezeigte Tag, nicht zwingend heute (wie „+ Aufgabe" dort).
     const due = calendarDayAnchor(ctx, ctx.opts);
-    if (page.kind === "project") return { project: baseName(page.key), today: false, due };
+    if (page.kind === "project") return { project: page.key, today: false, due };
     if (page.kind === "label") return { label: page.key, today: false, due };
     if (page.kind === "view" && page.key === "heute") return { today: true, due };
     return { today: false, due };
@@ -2309,7 +2330,7 @@ export default class BeautyTasksPlugin extends Plugin {
     if (!(f instanceof TFile)) return;
     await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => {
       this.ensureCanonical(fm);
-      fm.project = project ? "[[" + project + "]]" : null;
+      fm.project = project ? projectWikiLink(project) : null;
     });
   }
   async setTaskStatus(task: Task, status: TaskStatus): Promise<void> {
@@ -2337,7 +2358,7 @@ export default class BeautyTasksPlugin extends Plugin {
           title: task.title,
           titleInFrontmatter: task.titleInFm,   // nächste Instanz wie die Vorlage
           priority: task.priority,
-          project: task.project ? baseName(task.project) : null,
+          project: task.project,
           labels: [...task.labels],
           due: next.due,
           dueTime: task.dueTime,             // Uhrzeit/Dauer in die nächste Instanz übernehmen
@@ -2377,7 +2398,7 @@ export default class BeautyTasksPlugin extends Plugin {
       scheduled: task.scheduled, scheduledTime: task.scheduledTime,
       duration: task.duration,
       priority: task.priority,
-      project: task.project ? baseName(task.project) : null,
+      project: task.project,
       labels: [...task.labels],
       recurrence: task.recurrence, recurBasis: task.recurBasis,
       reminders: [...task.reminders],
@@ -2443,7 +2464,7 @@ export default class BeautyTasksPlugin extends Plugin {
         // `undefined` heisst „Projekt des Originals behalten", ein ausdrückliches `null` heisst
         // Eingang. Beim Anwenden einer Vorlage gewinnt immer das Ziel des Dialogs: Der
         // Projektverweis IN der Vorlage zeigt auf nichts, was die neue Aufgabe angeht.
-        project: opts.project !== undefined ? opts.project : (kid.project ? baseName(kid.project) : null),
+        project: opts.project !== undefined ? opts.project : kid.project,
         labels: [...kid.labels],
         recurrence: kid.recurrence, recurBasis: kid.recurBasis,
         reminders: d ? [...d.reminders] : [...(kid.reminders ?? [])],

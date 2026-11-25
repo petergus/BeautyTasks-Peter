@@ -37,6 +37,7 @@ const registry: Invalidatable[] = [];
 
 export class ScanCache<T extends { path: string }> implements Invalidatable {
   private items: T[] | null = null;
+  private app: App | null = null;
 
   /**
    * @param owns  Erkennt am Frontmatter-`type`, ob eine Notiz in DIESEN Durchlauf gehört.
@@ -47,7 +48,7 @@ export class ScanCache<T extends { path: string }> implements Invalidatable {
   }
 
   get(app: App): T[] {
-    if (!this.items) this.items = this.scan(app);
+    if (!this.items || this.app !== app) { this.items = this.scan(app); this.app = app; }
     return this.items;
   }
 
@@ -70,7 +71,7 @@ export class ScanCache<T extends { path: string }> implements Invalidatable {
   /** Unter diesem Pfad liegt die Notiz nicht mehr (gelöscht oder umbenannt). Den Typ kann
    *  niemand mehr nachschlagen – es zählt nur, ob sie im Gemerkten steht. */
   gone(path: string): void {
-    if (this.items?.some((x) => x.path === path)) this.items = null;
+    if (this.items?.some((x) => x.path === path || x.path.startsWith(path + "/"))) this.items = null;
   }
 }
 

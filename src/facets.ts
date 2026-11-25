@@ -16,9 +16,9 @@ import { Priority } from "./types";
 import { openPopover } from "./popover";
 import { FilterCriteria, FacetId, MatchMode, RANGES, FILTER_PRIORITIES, SUBTASK_FILTERS, SubtaskFilter, FilterRange, orphanKeys } from "./filterEngine";
 import { allStatuses, statusLabel } from "./statuses";
-import { listProjectsAndAreas, isInboxName } from "./taskService";
+import { listProjectsAndAreas, projectLabel, uniqueProjectBasename, isInboxName } from "./taskService";
 import { PRIO_KEY } from "./chips";
-import { t, projectDisplayName } from "./i18n";
+import { t } from "./i18n";
 
 export interface FacetOption { key: string; label: string }
 
@@ -229,13 +229,23 @@ export function buildFacets(plugin: BeautyTasksPlugin, ids: readonly FacetId[],
       const c = get();
       // Der Eingang kann unter mehreren Namen gespeichert sein („Inbox"/„Eingang", s. isInboxName) –
       // die Engine matcht ihn trotzdem, also ist er nie verwaist.
-      const stale = orphanKeys(["Inbox", ...[...bereiche, ...projekte].map((p) => p.name)],
-        [...c.projects, ...c.projectsNot].filter((k) => !isInboxName(k)));
+      const items = [...bereiche, ...projekte];
+      const aliases = new Map(items.flatMap((p) => {
+        const base = uniqueProjectBasename(plugin.app, p.path);
+        return base ? [[base.toLowerCase(), p.path] as const] : [];
+      }));
+      const canonicalize = (keys: string[]): string[] => [...new Set(keys.map((key) =>
+        isInboxName(key) ? "Inbox" : aliases.get(key.toLowerCase()) ?? key))];
+      const current = (): FilterCriteria => ({
+        ...get(), projects: canonicalize(get().projects), projectsNot: canonicalize(get().projectsNot),
+      });
+      const stale = orphanKeys(["Inbox", ...items.map((p) => p.path)],
+        [...current().projects, ...current().projectsNot]);
       out.push({ id, label: t("filter_projects"),
         opts: [{ key: "Inbox", label: t("nav_inbox") },
-          ...[...bereiche, ...projekte].map((p) => ({ key: p.name, label: projectDisplayName(p.name) })),
+          ...items.map((p) => ({ key: p.path, label: projectLabel(plugin.app, p.path, true) })),
           ...staleOpts(stale)],
-        multi: pickMulti(get, set, "projects", "projectsNot", stale) });
+        multi: pickMulti(current, set, "projects", "projectsNot", stale) });
     } else {
       // Unteraufgaben: dieselbe Frage, die andere Aufgabenverwaltungen mit subtask / !subtask stellen.
       out.push({ id, label: t("filter_subtasks"),

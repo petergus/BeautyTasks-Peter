@@ -133,7 +133,7 @@ export async function saveAsTemplate(plugin: BeautyTasksPlugin, task: Task, kind
     // Zeigt der Verweis später ins Leere (Projekt umbenannt oder gelöscht), löst ihn schon der
     // Index nicht mehr auf (resolveProjectPath) – der Dialog fällt dann auf die Seite zurück, von
     // der aus er geöffnet wurde. Ein toter Verweis kann hier also nichts anrichten.
-    project: task.project ? baseName(task.project) : null,
+    project: task.project,
     labels: [...task.labels],
     recurrence: task.recurrence, recurBasis: task.recurBasis,
     reminders: [...task.reminders],

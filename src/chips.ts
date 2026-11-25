@@ -331,7 +331,7 @@ function openParent(host: ChipHost): void {
   const items = host.plugin.index.all().filter((tk) => !isTrashed(tk.status) && !exclude.has(tk.path));
   new TaskPickerModal(host.app, items, t("pick_parent"), (parent) => {
     host.f.parent = baseName(parent.path);
-    host.onParentPicked?.(parent.project ? baseName(parent.project) : null);   // Projekt erben (wie „+ Subtask")
+    host.onParentPicked?.(parent.project);   // Projekt erben (wie „+ Subtask")
     host.rerender();
   }).open();
 }

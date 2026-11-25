@@ -16,7 +16,7 @@
 
 import type BeautyTasksPlugin from "./main";
 import { Task } from "./types";
-import { isInboxLink, baseName } from "./taskService";
+import { isInboxLink } from "./taskService";
 
 let path: string | null = null;
 let fromCol: string | null = null;
@@ -72,7 +72,7 @@ export async function applyDropPage(plugin: BeautyTasksPlugin, task: Task, page:
   if (page.project === undefined) return;                    // Seite ohne Projekt-Dimension
   // Eingang und „gar kein Projekt" sind derselbe Zustand (null) – so trifft der Vergleich unten
   // auch den Fall „liegt schon im Eingang, wurde in den Eingang gezogen".
-  const cur = task.project && !isInboxLink(task.project) ? baseName(task.project) : null;
+  const cur = task.project && !isInboxLink(task.project) ? task.project : null;
   if (cur === page.project) return;
   await plugin.setTaskProject(task, page.project);           // null = Projekt entfernen (Eingang)
 }

@@ -8,7 +8,7 @@ import { takeFromBudget, repaintCount, rowsForScroll, columnFirstPaint, placehol
 import { Task, NavSection, Priority } from "./types";
 import { todayStr, combineDT, dateOf, groupLabel } from "./format";
 import { openDatePicker } from "./datePicker";
-import { listProjectsAndAreas, listManaged, isAreaPath, isInboxLink, baseName, openTaskNote, INBOX_KEY, ProjLists } from "./taskService";
+import { listProjectsAndAreas, projectLabel, listManaged, isAreaPath, isInboxLink, baseName, openTaskNote, INBOX_KEY, ProjLists } from "./taskService";
 import { listFilters, readFilter, FilterItem } from "./filterService";
 import { applyFilter, countFilter, filterTasks, hasCriteria, sortTasks, groupTasks, dateColumnKeys, visibleRows, planDiff, agendaOwnRow, effectiveSubtasks, sortSubtasks, DEFAULT_CRITERIA, FilterGroup, FilterSort, PageLayout, LAYOUTS, SortDir, SubtaskDisplay, ViewOptions } from "./filterEngine";
 import { FilterModal } from "./filterModal";
@@ -27,7 +27,7 @@ import { renderCheck, installCheckDelegation } from "./taskCheck";
 import { installTaskMenuDelegation, menuHoldPath } from "./taskMenu";
 import { PRIOS } from "./taskModal";
 import { isOpen, isDone, isTrashed, boardStatuses, statusLabel, statusTint, firstOpenStatus, StatusKind } from "./statuses";
-import { t, getLocale, projectDisplayName } from "./i18n";
+import { t, getLocale } from "./i18n";
 import { tip, tipWhenClipped } from "./tooltip";
 
 /**
@@ -457,7 +457,6 @@ export function renderProjectBoardInto(c: HTMLElement, ctx: PageCtx, projectPath
   applyReadableWidth(c, plugin);
   const root = c.createDiv({ cls: "bt-sizer" });
   const isInbox = projectPath === INBOX_KEY;   // eingebaute Eingang-Ansicht (keine Notiz)
-  const name = isInbox ? "" : baseName(projectPath);
   // Kopf: Kebab-Menü (wie Sidebar-Rechtsklick); Eingang ist eine Systemansicht → kein Menü.
   const isArea = !isInbox && isAreaPath(plugin.app, projectPath);
   // ALLE (aktiv UND archiviert) durchsuchen: archivierte fehlen in listProjectsAndAreas, hätten also
@@ -468,17 +467,17 @@ export function renderProjectBoardInto(c: HTMLElement, ctx: PageCtx, projectPath
   const projItem: NavMenuItem | null = meta
     ? { sec: meta.type === "area" ? "areas" : "projects", key: meta.path, name: meta.name, hidden: meta.hidden, color: meta.color, type: meta.type, archived: meta.archived }
     : null;
-  pageHeader(top, ctx, top.createEl("h1", { text: isInbox ? t("nav_inbox") : projectDisplayName(name) }),
+  pageHeader(top, ctx, top.createEl("h1", { text: isInbox ? t("nav_inbox") : projectLabel(plugin.app, projectPath, true) }),
     projItem ? { menu: projItem } : {});
   pageDesc(top, plugin, meta?.description, projItem);
   // Im Eingang neue Aufgaben OHNE Projekt anlegen (Eingang = kein Projekt), sonst im Projekt.
-  addBar(top, plugin, () => plugin.openNewTask(isInbox ? undefined : name, undefined, false, undefined, addDue(ctx)));
+  addBar(top, plugin, () => plugin.openNewTask(isInbox ? undefined : projectPath, undefined, false, undefined, addDue(ctx)));
 
   // Eingang = alle „nicht einsortierten" Aufgaben (kein Projekt ODER Verweis auf Inbox).
   // ctx.filter davor: der Ansichtsfilter der Seite (Anzeige-Panel), siehe PageCtx.filter.
   const source = (): Task[] => ctx.filter(isInbox
     ? plugin.index.inbox()
-    : plugin.index.all().filter((t) => t.project != null && baseName(t.project) === name));
+    : plugin.index.allInProject(projectPath));
   const tasks = source();
   if (!tasks.length) {
     if (hasCriteria(ctx.crit)) filterEmptyState(root, ctx);
@@ -487,7 +486,7 @@ export function renderProjectBoardInto(c: HTMLElement, ctx: PageCtx, projectPath
     else emptyState(root, "folder", "empty_no_project_tasks");
     return;
   }
-  renderPageBody(root, ctx, source, ctx.opts, today, isInbox ? { project: null } : { project: name },
+  renderPageBody(root, ctx, source, ctx.opts, today, isInbox ? { project: null } : { project: projectPath },
     () => noteHeadSig(plugin, isInbox ? null : projectPath));
 }
 
@@ -787,20 +786,20 @@ function priorityColumns(plugin: BeautyTasksPlugin, add: BoardAdd): BoardColumn[
  *  Projekt"); Ziehen verschiebt die Aufgabe (Label/Status bleiben). */
 function projectColumns(plugin: BeautyTasksPlugin, tasks: Task[], add: BoardAdd): BoardColumn[] {
   const { bereiche, projekte } = listProjectsAndAreas(plugin.app);
-  const colorOf = new Map(([...bereiche, ...projekte]).map((p) => [p.name, p.color] as const));
+  const colorOf = new Map(([...bereiche, ...projekte]).map((p) => [p.path, p.color] as const));
   // Nur ECHTE Projekte werden Spalten – „nicht einsortierte" (kein Projekt ODER Inbox-Verweis)
   // landen alle im einen Eingang-Bucket (unten), nie in einer eigenen Inbox-Spalte.
-  const present = new Set(tasks.filter((t) => t.project && !isInboxLink(t.project)).map((t) => baseName(t.project!)));
+  const present = new Set(tasks.filter((t) => t.project && !isInboxLink(t.project)).map((t) => t.project!));
   const ordered = [
-    ...plugin.sortProjItems("areas", bereiche.filter((p) => present.has(p.name))),
-    ...plugin.sortProjItems("projects", projekte.filter((p) => present.has(p.name))),
+    ...plugin.sortProjItems("areas", bereiche.filter((p) => present.has(p.path))),
+    ...plugin.sortProjItems("projects", projekte.filter((p) => present.has(p.path))),
   ];
-  const names = ordered.map((p) => p.name);
+  const names = ordered.map((p) => p.path);
   for (const n of present) if (!names.includes(n)) names.push(n);   // Sicherheitsnetz (z. B. archivierte Liste)
   const cols: BoardColumn[] = names.map((name) => ({
-    id: name, title: projectDisplayName(name), tint: colorOf.get(name) ?? "var(--bt-nav-project)", kind: "open",
-    has: (tk: Task) => !!tk.project && baseName(tk.project) === name,
-    onDrop: (tk: Task) => { if (!tk.project || baseName(tk.project) !== name) void plugin.setTaskProject(tk, name); },
+    id: name, title: projectLabel(plugin.app, name, true), tint: colorOf.get(name) ?? "var(--bt-nav-project)", kind: "open",
+    has: (tk: Task) => tk.project === name,
+    onDrop: (tk: Task) => { if (tk.project !== name) void plugin.setTaskProject(tk, name); },
     onAdd: () => plugin.openNewTask(name, add.label, add.today ?? false),
   }));
   if (tasks.some((t) => isInboxLink(t.project))) {
@@ -1339,7 +1338,7 @@ function section(parent: HTMLElement, ctx: PageCtx, title: string, tasks: Task[]
   // ableiten und den @Projekt-/@Eingang-Backlink weglassen (Sektionsüberschrift zeigt es schon). Labels
   // dagegen zeigen wir bei Label-Gruppierung ALLE (auch das Gruppen-Label), s. renderTask.
   const hideProject = o.group === "project" && top.length
-    ? (isInboxLink(top[0].project) ? NO_PROJECT : baseName(top[0].project!)) : undefined;
+    ? (isInboxLink(top[0].project) ? NO_PROJECT : top[0].project!) : undefined;
   // Das Datum, das DIESE Sektion in ihrer Überschrift trägt (leer bei „Überfällig" – ein Sammel-
   // Bucket ohne einzelnes Datum – und bei nicht-datierten Gruppierungen).
   const impliedDate = dateImplied && eventKey ? eventKey : undefined;
@@ -2208,7 +2207,7 @@ function navCounts(plugin: BeautyTasksPlugin, tpls: TemplateInfo[], pa: ProjList
 function navSignature(plugin: BeautyTasksPlugin, tpls: TemplateInfo[], pa: ProjLists, flts: FilterItem[]): string {
   const { bereiche, projekte } = pa;
   const proj = (p: { path: string; name: string; icon: string; color: string | null; hidden: boolean }): string =>
-    [p.path, p.name, p.icon, p.color, p.hidden].join("~");
+    [p.path, projectLabel(plugin.app, p.path, true), p.icon, p.color, p.hidden].join("~");
   return JSON.stringify({
     areas: plugin.sortProjItems("areas", bereiche).map(proj),
     projects: plugin.sortProjItems("projects", projekte).map(proj),
@@ -2352,13 +2351,13 @@ export function renderNavInto(c: HTMLElement, plugin: BeautyTasksPlugin): void {
     }
     for (const p of visible) {
       navItem(c, plugin, {
-        cls, icon: p.icon, iconColor: navColor(p.path, p.color), label: p.name,
+        cls, icon: p.icon, iconColor: navColor(p.path, p.color), label: projectLabel(plugin.app, p.path, true),
         count: plugin.index.byProject(p.path).length, countKey: "p:" + p.path,
         active: isActive("project", p.path), page: { kind: "project", key: p.path }, onClick: () => void plugin.activateProject(p.path),
         onContext: (e) => { const m = new Menu(); buildItemMenu(m, plugin, { sec, key: p.path, name: p.name, hidden: p.hidden, color: p.color, type: kind }); m.showAtMouseEvent(e); },
         // Verweise laufen über den Basename (s. setTaskProject); liegt die Aufgabe schon hier,
         // bleibt der Zug folgenlos statt die Notiz unnötig neu zu schreiben.
-        onDropTask: (task) => { if (task.project !== p.path) void plugin.setTaskProject(task, p.name); },
+        onDropTask: (task) => { if (task.project !== p.path) void plugin.setTaskProject(task, p.path); },
       });
     }
   };
@@ -2571,7 +2570,7 @@ export class MainView extends ItemView {
     if (p.kind === "manage") return t(manageTitleKey(p.key));
     if (p.kind === "filter") return readFilter(this.plugin.app, p.key)?.name ?? baseName(p.key);
     if (p.kind === "label") return "#" + p.key;
-    if (p.kind === "project") return p.key === INBOX_KEY ? t("nav_inbox") : projectDisplayName(baseName(p.key));
+    if (p.kind === "project") return p.key === INBOX_KEY ? t("nav_inbox") : projectLabel(this.plugin.app, p.key, true);
     return viewTitle(p.key as ViewId);
   }
 

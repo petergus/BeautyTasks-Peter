@@ -37,17 +37,17 @@ const run = async (t: Task, page: DropPage) => {
 
 describe("applyDropPage – Projektseiten", () => {
   it("aus einem anderen Projekt gezogen: verschiebt", async () => {
-    expect(await run(task("Projekte/A.md"), { project: "B" })).toEqual(["project=B"]);
+    expect(await run(task("Projekte/A.md"), { project: "Projekte/B.md" })).toEqual(["project=Projekte/B.md"]);
   });
 
   it("innerhalb derselben Seite: schreibt GAR NICHTS", async () => {
     // Der Normalfall – jede Umterminierung im eigenen Kalender ginge sonst mit einem
     // überflüssigen Frontmatter-Schreibvorgang einher.
-    expect(await run(task("Projekte/B.md"), { project: "B" })).toEqual([]);
+    expect(await run(task("Projekte/B.md"), { project: "Projekte/B.md" })).toEqual([]);
   });
 
   it("aus dem Eingang in ein Projekt: verschiebt", async () => {
-    expect(await run(task(null), { project: "B" })).toEqual(["project=B"]);
+    expect(await run(task(null), { project: "Projekte/B.md" })).toEqual(["project=Projekte/B.md"]);
   });
 });
 

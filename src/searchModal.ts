@@ -10,7 +10,7 @@ const projectBase = (path: string): string => path.split("/").pop()!.replace(/\.
 
 /** Fuzzy-Suchtext einer Aufgabe: Titel + Projekt + Labels. */
 function taskSearchText(task: Task): string {
-  const proj = task.project ? projectBase(task.project) : "";
+  const proj = task.projectName ?? (task.project ? projectBase(task.project) : "");
   return [task.title, proj, ...task.labels].join(" ");
 }
 
@@ -23,7 +23,7 @@ function renderTaskSuggestion(match: FuzzyMatch<Task>, el: HTMLElement): void {
   el.createDiv({ cls: "bt-search-title" + (done ? " is-done" : ""), text: task.title });
   const meta = el.createDiv({ cls: "bt-search-meta" });
   // Projekt mit @ (Konvention: @ = Projekt/Bereich, # = Label). „Nicht einsortiert" -> @Eingang.
-  const proj = isInboxLink(task.project) ? t("nav_inbox") : projectDisplayName(projectBase(task.project!));
+  const proj = isInboxLink(task.project) ? t("nav_inbox") : (task.projectName ?? projectDisplayName(projectBase(task.project!)));
   meta.createSpan({ cls: "bt-search-tag", text: "@" + proj });
   if (task.due) {   // Datum farbcodiert wie in der Liste (offene Aufgaben): überfällig / heute.
     const today = todayStr();

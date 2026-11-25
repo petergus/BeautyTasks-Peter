@@ -48,6 +48,7 @@ export function rowSig(t: Task, look: SigLookup): string {
     // aus der Menge und die Sektion zeichnete neu, auf Filter- und Label-Seiten blieb sie stehen
     // und trug weiter das alte Projekt. Der Zug hatte funktioniert, nur die Zeile log.
     t.project ?? "",
+    t.projectName ?? "",
     t.parent ?? "", t.parent ? (look.title(t.parent) ?? "") : "",
     // Zeitstempel der Übergänge: Sie ordnen die Erledigt-/Papierkorb-Sektionen und sind der
     // einzige sichtbare Unterschied, wenn sich sonst nichts an der Aufgabe ändert.

@@ -8,6 +8,7 @@ import { DEFAULT_CALENDAR_NAME, CalendarInfo } from "./gcalSync";
 import { FieldId, FIELD_IDS, normalizeFieldName, allFieldNames } from "./fieldNames";
 import { PlanTabId, readPlanTabs, dailyNotesEnabled, forceListLeft } from "./planTabs";
 import { t } from "./i18n";
+import { setProjectNaming } from "./taskService";
 import { tip } from "./tooltip";
 
 const CHIP_TIERS: ChipTier[] = ["shown", "onValue", "hidden"];
@@ -387,6 +388,29 @@ export class BeautyTasksSettingTab extends PluginSettingTab {
     folderRow(t("set_folder_projects"), t("set_folder_projects_desc"), () => p.settings.projectsFolder, (v) => (p.settings.projectsFolder = v));
     folderRow(t("set_folder_templates"), t("set_folder_templates_desc"), () => p.settings.templatesFolder, (v) => (p.settings.templatesFolder = v));
     folderRow(t("set_folder_attachments"), t("set_folder_attachments_desc"), () => p.settings.attachmentsFolder, (v) => (p.settings.attachmentsFolder = v));
+
+    const refreshProjectNames = async (): Promise<void> => {
+      setProjectNaming(this.app, p.settings);
+      p.index.refreshProjects();
+      p.templates.refreshProjects();
+      await p.saveSettings();
+    };
+    new Setting(containerEl).setName(t("set_project_name_mode")).addDropdown((dd) => dd
+      .addOption("filename", t("set_project_name_filename"))
+      .addOption("property", t("set_project_name_property"))
+      .addOption("folder", t("set_project_name_folder"))
+      .setValue(p.settings.projectNameMode).onChange(async (value) => {
+        p.settings.projectNameMode = value as typeof p.settings.projectNameMode;
+        await refreshProjectNames();
+      }));
+    new Setting(containerEl).setName(t("set_project_title_key")).addText((input) => {
+      input.setValue(p.settings.projectNameProperty).setPlaceholder("title");
+      input.inputEl.addEventListener("change", () => {
+        p.settings.projectNameProperty = input.getValue().trim() || "title";
+        input.setValue(p.settings.projectNameProperty);
+        void refreshProjectNames();
+      });
+    });
 
     // Ausschluss-Ordner: Notizen darin gelten NIE als Aufgabe (Schutz vor fremden type:task-Notizen).
     // Ein Ordner pro Zeile. Änderung erfordert einen Index-Neuaufbau (parse-Ergebnis ändert sich).

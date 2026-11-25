@@ -11,7 +11,7 @@ import { Task } from "./types";
 import { openPopover, openPopoverAt, popRow } from "./popover";
 import { openDatePicker, quickDates } from "./datePicker";
 import { CHIPS, PRIOS, PRIO_KEY, ChipHost } from "./chips";
-import { listProjectsAndAreas, isInboxLink, copyTaskLink, openTaskNote, ProjItem, baseName, INBOX_KEY } from "./taskService";
+import { listProjectsAndAreas, projectLabel, isInboxLink, copyTaskLink, openTaskNote, ProjItem, INBOX_KEY } from "./taskService";
 import { ConfirmModal } from "./confirmModal";
 import { isTrashed } from "./statuses";
 import { combineDT } from "./format";
@@ -47,7 +47,7 @@ function openReminderEditor(plugin: BeautyTasksPlugin, task: Task, anchor: HTMLE
  *  aktueller Eintrag markiert. Ein Klick schreibt das Projekt und schließt Picker UND Menü. */
 function openMovePicker(plugin: BeautyTasksPlugin, task: Task, anchor: HTMLElement, done: () => void): void {
   const { bereiche, projekte } = listProjectsAndAreas(plugin.app);
-  const cur = task.project && !isInboxLink(task.project) ? baseName(task.project) : null;
+  const cur = task.project && !isInboxLink(task.project) ? task.project : null;
   openPopover(anchor, (pop, close) => {
     pop.addClass("bt-picker");
     const pick = (name: string | null): void => { close(); done(); if (name !== cur) void plugin.setTaskProject(task, name); };
@@ -55,7 +55,7 @@ function openMovePicker(plugin: BeautyTasksPlugin, task: Task, anchor: HTMLEleme
     const group = (title: string, items: ProjItem[]): void => {
       if (!items.length) return;
       pop.createDiv({ cls: "bt-pop-head", text: title });
-      for (const it of items) popRow(pop, it.icon, it.name, () => pick(it.name), cur === it.name, it.color ?? undefined);
+      for (const it of items) popRow(pop, it.icon, projectLabel(plugin.app, it.path, true), () => pick(it.path), cur === it.path, it.color ?? undefined);
     };
     group(t("group_area"), bereiche);
     group(t("group_project"), projekte);
@@ -102,7 +102,7 @@ export function showTaskMenu(ctx: PageCtx, task: Task, x: number, y: number, doc
     if (!(ctx.page.kind === "project" && ctx.page.key === listPath)) {
       const sel = inbox ? undefined
         : (() => { const { bereiche, projekte } = listProjectsAndAreas(plugin.app);
-                   const n = baseName(task.project!); return [...bereiche, ...projekte].find((p) => p.name === n); })();
+                   return [...bereiche, ...projekte].find((p) => p.path === task.project); })();
       popRow(pop, inbox ? "inbox" : (sel?.icon ?? "folder"), t("menu_goto_project"),
         () => { close(); ctx.open({ kind: "project", key: listPath }); }, false,
         inbox ? "var(--bt-nav-inbox)" : (sel?.color ?? undefined));

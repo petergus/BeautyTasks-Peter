@@ -40,6 +40,8 @@ export interface StoredStatus {
 }
 
 export interface Task {
+  projectName?: string;
+  legacyProjectName?: string | null;
   id: string;
   path: string;            // aktueller Datei-Pfad (= Identität in der Map)
   title: string;           // aufgelöst über die Titel-Kaskade (s. taskTitle.ts)
@@ -135,6 +137,8 @@ export type MetaColorKey =
  */
 export interface BeautyTasksSettings {
   itemsFolder: string;
+  projectNameMode: "filename" | "property" | "folder";
+  projectNameProperty: string;
   projectsFolder: string;   // Projekte UND Bereiche liegen hier (Bereich = type:area)
   filtersFolder: string;    // gespeicherte Filter (type: filter) liegen hier
   templatesFolder: string;  // Vorlagen (type: template) liegen hier – je Vorlage EIN Unterordner,
@@ -205,6 +209,8 @@ export interface BeautyTasksSettings {
  */
 export const DEFAULT_SETTINGS: BeautyTasksSettings = {
   itemsFolder: "BeautyTasks/Items",
+  projectNameMode: "filename",
+  projectNameProperty: "title",
   projectsFolder: "BeautyTasks/Projects",
   filtersFolder: "BeautyTasks/Filters",
   templatesFolder: "BeautyTasks/Templates",

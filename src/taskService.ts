@@ -6,7 +6,7 @@ import { firstOpenStatus, isDone, isTrashed } from "./statuses";
 import { titleKey, fmTitle, findH1Line, replaceHeadingLine, renameHeadingLine, newTaskBody } from "./taskTitle";
 import { fieldKey } from "./fieldNames";
 import { ScanCache } from "./scanCache";
-import { t } from "./i18n";
+import { t, projectDisplayName } from "./i18n";
 
 export const slugify = (s: string): string =>
   s.replace(/[\\/:*?"<>|#^[\]]/g, "").replace(/\s+/g, " ").trim().slice(0, 80) || "Task";
@@ -346,7 +346,7 @@ export interface ProjItem {
 }
 
 const byName = (a: ProjItem, b: ProjItem) => a.name.localeCompare(b.name, "de");
-const isInbox = (p: ProjItem) => p.name.toLowerCase() === "inbox" || p.name.toLowerCase() === "eingang";
+const isInbox = (p: ProjItem) => isInboxName(baseName(p.path));
 
 /** Reservierter Routing-Key des Eingangs (eingebaute Ansicht, KEINE Notiz). Der Doppelpunkt ist
  *  in Datei-Pfaden unzulässig – der Key kann daher nie mit einem echten Projekt-Pfad kollidieren. */
@@ -365,18 +365,36 @@ export const isInboxName = (name: string | null | undefined): boolean => !!name 
  *  ein Verweis auf irgendeine andere Notiz (z. B. ein altes Fremd-Dashboard) zählt nicht. */
 export const isProjectType = (type: unknown): boolean => type === "project" || type === "area";
 
-/** Projekt-Verweis (`[[Name]]`) über den BASENAMEN gegen die Karte echter Projekt-/Bereichs-Notizen
- *  auflösen – wie byProject und die ganze basename-zentrierte Projektlogik, NICHT über
- *  getFirstLinkpathDest: bei gleichnamigen Fremd-Notizen (alte Tasks-Plugin-Dashboards `Tasks/Name.md`
- *  mit `view: project`) träfe das den falschen Namensvetter. Kein echtes Projekt mit dem Basenamen
- *  -> null (Aufgabe im Eingang). `projectPaths` ist lowercase-Basename -> Pfad. Rein/ohne App:
- *  vollständig unit-testbar. */
-export function resolveProjectPath(linkText: unknown, projectPaths: Map<string, string>): string | null {
-  const m = typeof linkText === "string" ? linkText.match(/\[\[([^\]|#]+)/) : null;
-  if (!m) return null;
-  const base = m[1].trim().split("/").pop()!.toLowerCase();   // Basename, auch bei [[Ordner/Name]]
-  return projectPaths.get(base) ?? null;
+/** Preserve explicit vault paths. Bare legacy links are accepted only for a unique list.
+ * Native resolution handles qualified relative links using the source note's path.
+ * Non-list notes cannot become projects, even if Obsidian resolves a link to one. */
+export function projectLinkTarget(value: unknown): string | null {
+  return typeof value === "string" ? value.match(/^\[\[([^|#\]]+)/)?.[1].trim() || null : null;
 }
+
+const projectPathKey = (path: string): string => path.replace(/\.md$/i, "") + ".md";
+const basenameKey = (path: string): string => baseName(path).toLowerCase();
+
+export function resolveProjectReference(app: App, value: string, sourcePath: string): string | null {
+  const catalog = projectCatalog(app);
+  const exact = catalog.paths.get(projectPathKey(value));
+  if (exact && (value.includes("/") || value.endsWith(".md"))) return exact.path;
+  if (!value.includes("/")) {
+    const candidates = catalog.basenames.get(basenameKey(value));
+    if (candidates?.length !== 1) return null;
+    const native = app.metadataCache.getFirstLinkpathDest(value, sourcePath);
+    return native && catalog.paths.has(native.path) ? native.path : candidates[0].path;
+  }
+  const native = app.metadataCache.getFirstLinkpathDest(value, sourcePath);
+  return native && catalog.paths.has(native.path) ? native.path : null;
+}
+
+export function resolveProjectPath(app: App, value: unknown, sourcePath: string): string | null {
+  const target = projectLinkTarget(value);
+  return target ? resolveProjectReference(app, target, sourcePath) : null;
+}
+
+export function projectWikiLink(path: string): string { return "[[" + path + "]]"; }
 
 /** „Nicht einsortiert" = im Eingang: kein Projekt ODER Verweis auf die reservierte Inbox-Notiz.
  *  `project` ist ein aufgelöster Pfad (Task.project) ODER ein Basisname (Editor-Feld). */
@@ -388,14 +406,36 @@ export const isInboxLink = (project: string | null | undefined): boolean =>
  *  Der Durchlauf ist gemerkt (s. ScanCache): Er geht über JEDE Notiz des Vaults, liefert aber
  *  solange dasselbe, bis sich eine Projekt-/Bereichsnotiz ändert. Die Seitenleiste fragt ihn
  *  bei jeder Index-Meldung – bei jedem Häkchen also, wo sich hier nichts geändert haben kann. */
+type ProjectNaming = Pick<BeautyTasksSettings, "projectNameMode" | "projectNameProperty">;
+const projectNaming = new WeakMap<App, ProjectNaming>();
+
+export function setProjectNaming(app: App, settings: ProjectNaming): void {
+  projectNaming.set(app, settings);
+  projScan.clear();
+}
+
+export function projectName(file: TFile, fm: Record<string, unknown> | undefined, settings?: ProjectNaming): string {
+  if (settings?.projectNameMode === "property") {
+    return fmTitle(fm?.[settings.projectNameProperty]) ?? file.basename;
+  }
+  if (settings?.projectNameMode === "folder") {
+    const segments = file.path.split("/");
+    return segments[segments.length - 2] ?? file.basename;
+  }
+  return file.basename;
+}
+
+const pendingProjectTypes = new WeakMap<TFile, ProjItem["type"]>();
+
 const projScan = new ScanCache<ProjItem>(isProjectType, (app) =>
   app.vault.getMarkdownFiles().flatMap((f) => {
     const fm = app.metadataCache.getFileCache(f)?.frontmatter;
-    const ty: unknown = fm?.[fieldKey("type")];
+    if (fm) pendingProjectTypes.delete(f);
+    const ty: unknown = fm ? fm[fieldKey("type")] : pendingProjectTypes.get(f);
     const type: "project" | "area" | null = ty === "area" ? "area" : ty === "project" ? "project" : null;
     if (!type) return [];
     return [{
-      name: f.basename, path: f.path, type,
+      name: projectName(f, fm, projectNaming.get(app)), path: f.path, type,
       // Bereiche immer circle-small (per CSS gefüllt), unabhängig vom icon-Frontmatter.
       // Projekte: eigenes icon-Frontmatter respektieren, sonst Default „folder".
       icon: type === "area" ? "circle-small" : (typeof fm?.icon === "string" && fm.icon ? fm.icon : "folder"),
@@ -405,14 +445,62 @@ const projScan = new ScanCache<ProjItem>(isProjectType, (app) =>
     }];
   }));
 
-function allProjItems(app: App): ProjItem[] { return projScan.get(app); }
+interface ProjectCatalog {
+  items: ProjItem[];
+  paths: Map<string, ProjItem>;
+  basenames: Map<string, ProjItem[]>;
+  nameCounts: Map<string, number>;
+}
+
+const projectCatalogs = new WeakMap<App, ProjectCatalog>();
+
+function projectCatalog(app: App): ProjectCatalog {
+  const items = projScan.get(app);
+  const cached = projectCatalogs.get(app);
+  if (cached?.items === items) return cached;
+  const paths = new Map<string, ProjItem>();
+  const basenames = new Map<string, ProjItem[]>();
+  const nameCounts = new Map<string, number>();
+  for (const item of items) {
+    paths.set(item.path, item);
+    const key = basenameKey(item.path);
+    const list = basenames.get(key) ?? [];
+    list.push(item);
+    basenames.set(key, list);
+    const name = item.name.toLowerCase();
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
+  const catalog = { items, paths, basenames, nameCounts };
+  projectCatalogs.set(app, catalog);
+  return catalog;
+}
+
+export function allProjItems(app: App): ProjItem[] { return projectCatalog(app).items; }
+
+export function projectItem(app: App, path: string | null | undefined): ProjItem | undefined {
+  return path ? projectCatalog(app).paths.get(path) : undefined;
+}
+
+export function projectLabel(app: App, path: string | null | undefined, disambiguate = false): string {
+  if (!path) return projectDisplayName(path);
+  const item = projectItem(app, path);
+  if (!item) return projectDisplayName(baseName(path));
+  const catalog = projectCatalog(app);
+  const duplicate = (catalog.nameCounts.get(item.name.toLowerCase()) ?? 0) > 1
+    || (catalog.basenames.get(basenameKey(path))?.length ?? 0) > 1;
+  return disambiguate && duplicate ? item.name + " (" + path + ")" : item.name;
+}
+
+export function uniqueProjectBasename(app: App, path: string): string | null {
+  return projectCatalog(app).basenames.get(basenameKey(path))?.length === 1 ? baseName(path) : null;
+}
 
 /** Eingang + Bereiche + Projekte (ohne Archivierte) für Picker/Nav. „hidden" bleibt drin;
  *  die Nav filtert es selbst, der Aufgaben-Picker zeigt es weiterhin. */
-/** Basenamen (lowercase) aller archivierten Projekte/Bereiche – zum Ausblenden ihrer
+/** Pfade aller archivierten Projekte/Bereiche – zum Ausblenden ihrer
  *  Aufgaben aus Sammelansichten (Heute, Demnächst, Labels, Projekt-Boards …). */
-export function archivedProjectNames(app: App): Set<string> {
-  return new Set(allProjItems(app).filter((p) => p.archived).map((p) => p.name.toLowerCase()));
+export function archivedProjectPaths(app: App): Set<string> {
+  return new Set(allProjItems(app).filter((p) => p.archived).map((p) => p.path));
 }
 
 /** Ergebnis von listProjectsAndAreas – benannt, weil es als Ganzes durchgereicht wird
@@ -432,9 +520,18 @@ export function listProjectsAndAreas(app: App): ProjLists {
  *  aufgelöst wird. Bewusst nur BESTEHENDE: Ein Tippfehler soll kein Projekt anlegen, sondern
  *  Text bleiben (s. parseQuickEntry). Beide Eingabe-Masken benutzen dieselbe Liste, damit
  *  dieselbe Eingabe überall dasselbe bedeutet. */
-export function knownProjectNames(app: App): string[] {
+export function knownProjectNames(app: App): Record<string, string> {
   const { bereiche, projekte } = listProjectsAndAreas(app);
-  return [...bereiche, ...projekte].map((p) => p.name);
+  const items = [...bereiche, ...projekte];
+  const catalog = projectCatalog(app);
+  const names = new Map(items.map((p) => [p.name.toLowerCase(), p]));
+  return Object.fromEntries(items.flatMap((p) => {
+    const entries = [[p.path, p.path]];
+    if (catalog.nameCounts.get(p.name.toLowerCase()) === 1) entries.push([p.name, p.path]);
+    const base = uniqueProjectBasename(app, p.path);
+    if (base && !names.has(base.toLowerCase())) entries.push([base, p.path]);
+    return entries;
+  }));
 }
 
 /** Verwaltung: aktive (Bereiche + Projekte, ohne Eingang) und archivierte Einträge. */
@@ -446,7 +543,7 @@ export function listManaged(app: App): { active: ProjItem[]; archived: ProjItem[
   return { active, archived };
 }
 
-/** Neues Projekt (oder mit asArea=true direkt einen Bereich) anlegen; gibt den Basenamen
+/** Neues Projekt (oder mit asArea=true direkt einen Bereich) anlegen; gibt den Pfad
  *  zurück. Bereiche entstehen sonst per Umwandeln eines Projekts (setProjectType). */
 export async function createProjectNote(app: App, settings: BeautyTasksSettings, name: string, asArea = false, color: string | null = null, hidden = false, description = ""): Promise<string> {
   const folder = settings.projectsFolder;
@@ -458,8 +555,10 @@ export async function createProjectNote(app: App, settings: BeautyTasksSettings,
   const fm = buildFrontmatter({ [fieldKey("type")]: asArea ? "area" : "project", id: newId("p"), status: "active", color: color ?? undefined, description: description.trim() || undefined, nav_hidden: hidden ? true : undefined, created: todayIso() });
   // Kein „# Name" mehr im Body: Der Name kommt aus dem Dateinamen, die Überschrift wäre redundant –
   // und der Body gehört ab hier vollständig dem Nutzer (s. „Projektnotiz öffnen").
-  await app.vault.create(dest, fm + "\n");
-  return base;
+  const file = await app.vault.create(dest, fm + "\n");
+  pendingProjectTypes.set(file, asArea ? "area" : "project");
+  projScan.clear();
+  return dest;
 }
 
 /** Projekt ↔ Bereich umschalten – ändert NUR den Frontmatter-type (kein Verschieben,

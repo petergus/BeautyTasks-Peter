@@ -119,7 +119,7 @@ export interface QuickEntry {
 // statt aus der Systemuhr gelesen -> deterministisch testbar; Default bleibt die echte Zeit.
 // `chronos` = Rückfall-Parser für Sprachen, die die Regeln hier nicht können. Für de/en/tr leer,
 // dort ändert sich nichts. Hereingereicht statt intern geholt -> ohne Locale-Zustand testbar.
-export function parseQuickEntry(raw: string, projects: string[] = [], now: Date = new Date(),
+export function parseQuickEntry(raw: string, projects: string[] | Record<string, string> = [], now: Date = new Date(),
                                 chronos: Chrono[] = chronoFallback()): QuickEntry {
   let text = " " + (raw || "") + " ";
 
@@ -140,12 +140,13 @@ export function parseQuickEntry(raw: string, projects: string[] = [], now: Date 
   // Inline-@Projekt: NUR bestehende Projekte/Bereiche. Längster Name zuerst, damit „Home Server"
   // vor „Home" trifft; @ + Ziffer (Uhrzeit) matcht hier nicht, weil nur echte Namen alterniert werden.
   let project: string | null = null;
-  const known = projects.filter(Boolean);
+  const known = (Array.isArray(projects) ? projects : Object.keys(projects)).filter(Boolean);
   if (known.length) {
     const alt = [...known].sort((a, b) => b.length - a.length).map(rxEsc).join("|");
     const m = text.match(new RegExp("(?:^|\\s)@(" + alt + ")(?![\\p{L}\\p{N}_])", "iu"));
     if (m) {
-      project = known.find((p) => p.toLowerCase() === m[1].toLowerCase()) ?? m[1];
+      const name = known.find((p) => p.toLowerCase() === m[1].toLowerCase()) ?? m[1];
+      project = Array.isArray(projects) ? name : projects[name];
       text = text.replace(m[0], " ");
     }
   }
@@ -389,7 +390,7 @@ export interface QuickEntryOptions {
   duePinned: boolean;               // Datum manuell gesetzt -> Text überschreibt es nicht mehr
   today: string;                    // YYYY-MM-DD, hereingereicht statt aus der Systemzeit gelesen.
                                     // Bezugspunkt für ALLES: auch „morgen" im Text rechnet dagegen.
-  projects?: string[];              // bekannte Projekt-/Bereichsnamen ([] = kein @Projekt-Erkennen)
+  projects?: string[] | Record<string, string>;              // bekannte Projekt-/Bereichsnamen ([] = kein @Projekt-Erkennen)
   defaultProject?: string | null;   // Fallback, wenn ein erkanntes @Projekt wieder entfernt wird
 }
 

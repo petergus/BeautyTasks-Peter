@@ -1,7 +1,7 @@
 import { Modal, TFile, Notice, setIcon, Platform, HoverPopover } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { Task, TaskStatus } from "./types";
-import { createTaskNote, listProjectsAndAreas, knownProjectNames, createProjectNote, todayIso, ensureCanonicalFm, isInboxLink, copyTaskLink, setTaskTitle, TaskFields, baseName, EditScope } from "./taskService";
+import { createTaskNote, listProjectsAndAreas, projectLabel, projectWikiLink, knownProjectNames, createProjectNote, todayIso, ensureCanonicalFm, isInboxLink, copyTaskLink, setTaskTitle, TaskFields, baseName, EditScope } from "./taskService";
 import { formatDateTime, combineDT } from "./format";
 import { openPopover, popRow } from "./popover";
 import { applyQuickEntry, emptyQuickEntryState, escapeTriggers, QuickEntryState } from "./quickEntry";
@@ -12,7 +12,7 @@ import { ConfirmModal } from "./confirmModal";
 import { firstOpenStatus } from "./statuses";
 import { labelKey } from "./fieldNames";
 import { CHIPS, ChipHost, ChipFields, chipsCompact, resolveChipOrder, isInline, plusHasSetHidden, renderPlusChips, renderStatusChip, renderValueChip, openChipSettings, PRIOS, PRIO_KEY } from "./chips";
-import { t, projectDisplayName } from "./i18n";
+import { t } from "./i18n";
 import { tip } from "./tooltip";
 import { attachLinkSuggest } from "./linkSuggest";
 
@@ -53,6 +53,7 @@ export class TaskModal extends Modal {
    *  einmal in `signature()`, das bei jeder Index-Meldung läuft. */
   private get editScope(): EditScope { return (this.editScopeCache ??= this.opts.scope ?? { index: this.plugin.index }); }
   private discarding = false;          // true = bewusst verwerfen („Cancel") -> kein Auto-Speichern
+  private projectPicked = false;
   private persisted = false;           // true sobald geschrieben -> kein Doppel-Speichern
 
   /** opts.hideProjekt blendet das Projekt-Chip aus (Unteraufgaben-Modus – die
@@ -66,7 +67,7 @@ export class TaskModal extends Modal {
           title: existing.title, status: existing.status, due: existing.due, dueTime: existing.dueTime,
           scheduled: existing.scheduled, scheduledTime: existing.scheduledTime, duration: existing.duration,
           priority: existing.priority, recurrence: existing.recurrence, recurBasis: existing.recurBasis,
-          project: existing.project ? baseName(existing.project) : null,
+          project: existing.project,
           parent: existing.parent ? baseName(existing.parent) : null,
           labels: [...existing.labels],
           reminders: [...(existing.reminders ?? [])],
@@ -489,7 +490,7 @@ export class TaskModal extends Modal {
     if (this.f.due) meta.push(t("chip_date") + ": " + formatDateTime(combineDT(this.f.due, this.f.dueTime)));
     if (this.f.priority && this.f.priority !== "normal") meta.push(t("chip_priority") + ": " + t(PRIO_KEY[this.f.priority]));
     if (this.f.labels?.length) meta.push(t("chip_label") + ": " + this.f.labels.map((l) => "#" + l).join(", "));
-    if (this.f.project) meta.push(t("group_project") + ": " + projectDisplayName(this.f.project));
+    if (this.f.project) meta.push(t("group_project") + ": " + projectLabel(this.app, this.f.project, true));
     const desc = (this.f.description ?? "").trim();
 
     // Das iframe-Element selbst gehoert dem App-Realm -> Obsidian-Helfer: anlegen, klassifizieren
@@ -570,11 +571,11 @@ export class TaskModal extends Modal {
     this.projektBtn.empty();
     const { bereiche, projekte } = listProjectsAndAreas(this.app);
     const inbox = isInboxLink(this.f.project);   // kein Projekt ODER Verweis auf Inbox -> Eingang
-    const sel = inbox ? null : [...bereiche, ...projekte].find((p) => p.name === this.f.project);
+    const sel = inbox ? null : [...bereiche, ...projekte].find((p) => p.path === this.f.project);
     const ic = this.projektBtn.createSpan({ cls: "bt-projekt-ic" });
     setIcon(ic, inbox ? "inbox" : (sel?.icon ?? "folder"));
     if (sel?.color) ic.setCssStyles({ color: sel.color });
-    this.projektBtn.createSpan({ text: inbox ? t("nav_inbox") : projectDisplayName(this.f.project) });
+    this.projektBtn.createSpan({ text: inbox ? t("nav_inbox") : projectLabel(this.app, this.f.project, true) });
     const car = this.projektBtn.createSpan({ cls: "bt-projekt-car" }); setIcon(car, "chevron-down");
   }
 
@@ -586,13 +587,13 @@ export class TaskModal extends Modal {
       popRow(pop, "plus", t("pick_new_area"), () => this.startNewProject(pop, close, true)).addClass("bt-row-action");
 
       const { bereiche, projekte } = listProjectsAndAreas(this.app);
-      const pick = (name: string | null) => { this.f.project = name; this.renderProjekt(); close(); };
+      const pick = (name: string | null) => { this.projectPicked = true; this.f.project = name; this.renderProjekt(); close(); };
       // Eingang = kein Projekt (Auswahl leert das Projekt-Feld).
       popRow(pop, "inbox", t("nav_inbox"), () => pick(null), isInboxLink(this.f.project));
-      const group = (title: string, items: { name: string; icon: string; color: string | null }[]) => {
+      const group = (title: string, items: { path: string; icon: string; color: string | null }[]) => {
         if (!items.length) return;
         pop.createDiv({ cls: "bt-pop-head", text: title });
-        for (const it of items) popRow(pop, it.icon, it.name, () => pick(it.name), this.f.project === it.name, it.color ?? undefined);
+        for (const it of items) popRow(pop, it.icon, projectLabel(this.app, it.path, true), () => pick(it.path), this.f.project === it.path, it.color ?? undefined);
       };
       group(t("group_area"), bereiche);
       group(t("group_project"), projekte);
@@ -630,7 +631,7 @@ export class TaskModal extends Modal {
   private openSubtaskEditor(title: string): void {
     if (!this.existing) return;
     const parent = this.existing;
-    const parentProject = parent.project ? baseName(parent.project) : undefined;
+    const parentProject = parent.project ?? undefined;
     const parentBase = baseName(parent.path);
     // Elternmodal bleibt offen (stacked): nach dem Anlegen steht man wieder in der Hauptaufgabe,
     // und deren Liste zeigt die neue Unteraufgabe sofort.
@@ -684,7 +685,9 @@ export class TaskModal extends Modal {
           set("duration", this.f.duration ?? null);
           set("recurrence", this.f.recurrence);
           set("recur_basis", this.f.recurrence && this.f.recurBasis === "done" ? "done" : null);
-          set("project", this.f.project ? "[[" + this.f.project + "]]" : null);
+          if (this.projectPicked || this.f.project !== this.existing?.project) {
+            set("project", this.f.project ? projectWikiLink(this.f.project) : null);
+          }
           set("parent", this.f.parent ? "[[" + this.f.parent + "]]" : null);
           set(labelKey(), this.f.labels);   // Feldname konfigurierbar (s. fieldNames.ts)
           set("reminders", this.f.reminders);

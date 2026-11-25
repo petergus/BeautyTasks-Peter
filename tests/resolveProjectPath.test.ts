@@ -1,42 +1,69 @@
 import { describe, it, expect } from "vitest";
-import { resolveProjectPath, isProjectType } from "../src/taskService";
+import { App, TFile } from "obsidian";
+import { resolveProjectPath, isProjectType, projectLabel, setProjectNaming } from "../src/taskService";
+import { noteScanChanged, noteScanGone } from "../src/scanCache";
 
-// Karte echter Projekt-/Bereichs-Notizen: lowercase Basename -> Pfad. GENAU wie sie der Index baut.
-const map = new Map<string, string>([
-  ["beautytasks", "BeautyTasks/Projects/BeautyTasks.md"],
-  ["abos", "BeautyTasks/Projects/Abos.md"],
-  ["smart home2", "BeautyTasks/Projects/Smart Home2.md"],
-]);
+const source = "First/Tasks/Some task.md";
+const note = (path: string, frontmatter: Record<string, unknown>) =>
+  Object.assign(new TFile(), { path, basename: path.split("/").pop()!.slice(0, -3), frontmatter });
 
-describe("resolveProjectPath – Projekt-Verweis über Basename gegen echte Projekte", () => {
-  it("löst einen gültigen Projekt-Verweis auf seinen Pfad auf", () => {
-    expect(resolveProjectPath("[[BeautyTasks]]", map)).toBe("BeautyTasks/Projects/BeautyTasks.md");
+function fixture() {
+  const a = note("First/PROJECT.md", { type: "project", title: "Shared" });
+  const b = note("Second/PROJECT.md", { type: "area", title: "Shared" });
+  const abos = note("Projects/Abos.md", { type: "project" });
+  const foreign = note("Items/Abos.md", { type: "note" });
+  const files = [a, b, abos, foreign];
+  const app = {
+    vault: { getMarkdownFiles: () => files },
+    metadataCache: {
+      getFileCache: (f: typeof a) => ({ frontmatter: f.frontmatter }),
+      getFirstLinkpathDest: (target: string, from: string) => {
+        if (target === "../PROJECT" && from === source) return a;
+        if (target === "Abos") return foreign;
+        if (target === "PROJECT") return b;
+        return null;
+      },
+    },
+  } as unknown as App;
+  return { app, a, b };
+}
+
+describe("project identity and display names", () => {
+  it("keeps identical filenames and titles separate and uses native relative link resolution", () => {
+    const { app, a, b } = fixture();
+    expect(resolveProjectPath(app, "[[First/PROJECT.md]]", source)).toBe(a.path);
+    expect(resolveProjectPath(app, "[[Second/PROJECT|Alias]]", source)).toBe(b.path);
+    expect(resolveProjectPath(app, "[[../PROJECT#Heading]]", source)).toBe(a.path);
+    expect(resolveProjectPath(app, "[[PROJECT]]", source)).toBeNull();
+    expect(resolveProjectPath(app, "[[Missing/PROJECT]]", source)).toBeNull();
   });
 
-  it("ignoriert gleichnamige Fremd-Notizen: kein echtes Projekt mit dem Basenamen -> null (Eingang)", () => {
-    // Regression 1.23.x: [[Smart Home]] hat KEIN type:project-Pendant (nur Smart Home2 + alte
-    // Tasks-Dashboards) -> darf NICHT auf einen Namensvetter zeigen, sondern null (Eingang).
-    expect(resolveProjectPath("[[Smart Home]]", map)).toBeNull();
+  it("keeps unique legacy links case-insensitive and filters out foreign notes", () => {
+    const { app } = fixture();
+    expect(resolveProjectPath(app, "[[Abos]]", source)).toBe("Projects/Abos.md");
+    expect(resolveProjectPath(app, "[[aBoS]]", source)).toBe("Projects/Abos.md");
+    expect(resolveProjectPath(app, "[[Items/Abos]]", source)).toBeNull();
+    expect(resolveProjectPath(app, "Abos", source)).toBeNull();
   });
 
-  it("ist case-insensitiv", () => {
-    expect(resolveProjectPath("[[beautyTASKS]]", map)).toBe("BeautyTasks/Projects/BeautyTasks.md");
-  });
+  it("refreshes titles, falls back for invalid values, and follows folder renames", () => {
+    const { app, a, b } = fixture();
+    expect(projectLabel(app, a.path)).toBe("PROJECT");
+    setProjectNaming(app, { projectNameMode: "property", projectNameProperty: "title" });
+    expect(projectLabel(app, a.path, true)).toBe("Shared (First/PROJECT.md)");
+    expect(projectLabel(app, b.path, true)).toBe("Shared (Second/PROJECT.md)");
 
-  it("nimmt bei [[Ordner/Name]] den Basenamen", () => {
-    expect(resolveProjectPath("[[Irgendwo/Abos]]", map)).toBe("BeautyTasks/Projects/Abos.md");
-  });
+    a.frontmatter.title = ["invalid"];
+    noteScanChanged(app, a);
+    expect(projectLabel(app, a.path)).toBe("PROJECT");
+    expect(projectLabel(app, b.path)).toBe("Shared");
 
-  it("ignoriert Alias und Heading-Anker", () => {
-    expect(resolveProjectPath("[[BeautyTasks|Anzeigename]]", map)).toBe("BeautyTasks/Projects/BeautyTasks.md");
-    expect(resolveProjectPath("[[BeautyTasks#Abschnitt]]", map)).toBe("BeautyTasks/Projects/BeautyTasks.md");
-  });
-
-  it("leer / kein Wikilink / kein String -> null", () => {
-    expect(resolveProjectPath(null, map)).toBeNull();
-    expect(resolveProjectPath("", map)).toBeNull();
-    expect(resolveProjectPath("nur Text", map)).toBeNull();
-    expect(resolveProjectPath(42, map)).toBeNull();
+    setProjectNaming(app, { projectNameMode: "folder", projectNameProperty: "title" });
+    expect(projectLabel(app, a.path)).toBe("First");
+    a.path = "Renamed/PROJECT.md";
+    noteScanGone("First");
+    expect(projectLabel(app, a.path)).toBe("Renamed");
+    expect(resolveProjectPath(app, "[[Renamed/PROJECT.md]]", source)).toBe(a.path);
   });
 });
 
