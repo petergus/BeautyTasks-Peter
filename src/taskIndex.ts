@@ -3,6 +3,7 @@ import { Task, Priority, BeautyTasksSettings } from "./types";
 import { archivedProjectPaths, isInboxName, isProjectType, resolveProjectPath, projectLinkTarget, projectLabel, uniqueProjectBasename, allProjItems, baseName, isUnderFolder, folderPrefix, isUnderPrefix } from "./taskService";
 import { isKnownStatus, isOpen, isDone, isTrashed, firstOpenStatus } from "./statuses";
 import { titleKey, fmTitle, firstH1, resolveTitle } from "./taskTitle";
+import { customTaskProperties } from "./taskProperties";
 import { fieldKey, labelKey } from "./fieldNames";
 import { clearScanCaches, noteScanChanged, noteScanGone } from "./scanCache";
 import { orderChain, severReferences, agendaDate, isOverdueTask, isTodayTask, isUpcomingTask } from "./filterEngine";   // umgekehrt nur `import type` – kein Laufzeit-Zyklus
@@ -349,6 +350,7 @@ export class TaskIndex extends Component {
       start: asDate(fm.start),
       // Projektpfade werden separat validiert; parent bleibt beim generischen Link-Resolver.
       ...this.projectFields(f, fm.project),
+      properties: customTaskProperties(fm),
       parent: link(fm.parent),
       labels: Array.isArray(fm[labelKey()]) ? (fm[labelKey()] as unknown[]).map(String) : [],
       description: typeof fm.description === "string" ? fm.description : "",

@@ -6,6 +6,7 @@ import { firstOpenStatus, isDone, isTrashed } from "./statuses";
 import { titleKey, fmTitle, findH1Line, replaceHeadingLine, renameHeadingLine, newTaskBody } from "./taskTitle";
 import { fieldKey } from "./fieldNames";
 import { ScanCache } from "./scanCache";
+import { customTaskProperties, propertyRules } from "./taskProperties";
 import { t, projectDisplayName } from "./i18n";
 
 export const slugify = (s: string): string =>
@@ -95,6 +96,7 @@ export interface TaskFields {
   scheduledTime?: string | null;
   duration?: number | null;     // Minuten (Event-Länge)
   priority?: Priority;
+  customProperties?: Readonly<Record<string, unknown>>;
   project?: string | null;   // Pfad der Projekt-/Bereichsnotiz
   labels?: string[];
   recurrence?: string | null;
@@ -283,7 +285,8 @@ export async function writeNewTaskFile(
     await ensureTaskFolder(app, dest.folder);
     const slug = slugify(title);
     const { frontmatter, body } = note(dest.project);
-    const text = buildFrontmatter(frontmatter) + body;
+    const defaults = !target || target.type === "task" ? propertyRules(settings.taskDefaultProperties, false) : {};
+    const text = buildFrontmatter({ ...defaults, ...frontmatter }) + body;
     for (let n = 1; ; n++) {
       const name = slug + (n === 1 ? "" : " " + n) + ".md";
       const path = dest.folder ? dest.folder + "/" + name : name;
@@ -307,6 +310,7 @@ export async function createTaskNote(app: App, settings: BeautyTasksSettings, f:
   const stamps = creationStamps(status, jetzt);
   return writeNewTaskFile(app, settings, f.title, f.project, (projectPath) => ({
     frontmatter: {
+      ...customTaskProperties(f.customProperties ?? {}),
       [fieldKey("type")]: target?.type ?? "task",
       id: newId("t"),
       // Regelfall: der Titel steht hier. Nur wenn er ausdrücklich in den Text soll, bleibt das

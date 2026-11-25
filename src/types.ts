@@ -39,9 +39,12 @@ export interface StoredStatus {
   color?: string;
 }
 
+export type PropertyScalar = string | number | boolean;
+
 export interface Task {
   projectName?: string;
   legacyProjectName?: string | null;
+  properties?: Readonly<Record<string, unknown>>;
   id: string;
   path: string;            // aktueller Datei-Pfad (= Identität in der Map)
   title: string;           // aufgelöst über die Titel-Kaskade (s. taskTitle.ts)
@@ -137,6 +140,7 @@ export type MetaColorKey =
  */
 export interface BeautyTasksSettings {
   itemsFolder: string;
+  taskDefaultProperties: Record<string, PropertyScalar>;
   taskStorageMode: "global" | "project" | "subfolder";
   projectTasksSubfolder: string;
   projectNameMode: "filename" | "property" | "folder";
@@ -211,6 +215,7 @@ export interface BeautyTasksSettings {
  */
 export const DEFAULT_SETTINGS: BeautyTasksSettings = {
   itemsFolder: "BeautyTasks/Items",
+  taskDefaultProperties: {},
   taskStorageMode: "global",
   projectTasksSubfolder: "Tasks",
   projectNameMode: "filename",

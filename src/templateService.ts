@@ -118,6 +118,7 @@ export async function saveAsTemplate(plugin: BeautyTasksPlugin, task: Task, kind
 
   const root = await createTaskNote(plugin.app, plugin.settings, {
     title: task.title,
+    customProperties: task.properties,
     titleInFrontmatter: task.titleInFm,
     description: task.description,
     status: firstOpenStatus(),
@@ -233,6 +234,7 @@ export async function applyTemplate(plugin: BeautyTasksPlugin, rootPath: string,
 
   const created = await createTaskNote(plugin.app, plugin.settings, {
     title: root.title,
+    customProperties: root.properties,
     titleInFrontmatter: root.titleInFm,
     description: root.description,
     status: firstOpenStatus(),

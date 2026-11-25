@@ -83,4 +83,22 @@ describe("task file routing", () => {
     expect(contents.size).toBe(0);
   });
 
+  it("keeps template files in their own storage and applies defaults only to tasks", async () => {
+    const { app, settings, contents } = fixture();
+    settings.taskStorageMode = "subfolder";
+    settings.taskDefaultProperties = { owner: "human", created_by: "human", status: "done", due: "reserved" };
+    const task = await createTaskNote(app, settings, {
+      title: "Explicit", project: first, customProperties: { owner: "agent", nested: ["keep"], status: "cancelled" },
+    });
+    expect(contents.get(task.path)).toContain('owner: "agent"');
+    expect(contents.get(task.path)).toContain('created_by: "human"');
+    expect(contents.get(task.path)).toContain('nested: ["keep"]');
+    expect(contents.get(task.path)).toContain('status: "todo"');
+    expect(contents.get(task.path)).not.toContain("due:");
+
+    const template = await createTaskNote(app, settings, { title: "Draft", project: first }, { folder: "Templates", type: "template" });
+    expect(template.path).toBe("Templates/Draft.md");
+    expect(contents.get(template.path)).toContain('type: "template"');
+    expect(contents.get(template.path)).not.toContain("created_by:");
+  });
 });

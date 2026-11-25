@@ -99,3 +99,10 @@ export const isEntityValue = (v: unknown): v is EntityValue =>
 export function isTypeRenameTarget(fm: Record<string, unknown> | undefined, prev: string, next: string): boolean {
   return !!fm && isEntityValue(fm[prev]) && fm[next] === undefined;
 }
+
+/** Custom properties cannot shadow either the current task schema or its standard field names. */
+export function isReservedTaskProperty(key: string): boolean {
+  const name = key.toLowerCase();
+  return FIXED_KEYS.has(name) || name === "template_of"
+    || FIELD_IDS.some((id) => name === fieldKey(id).toLowerCase() || name === DEFAULT_FIELD_NAMES[id]);
+}

@@ -3,6 +3,7 @@ import { Task, Priority, agendaDate } from "./types";
 // Kompilieren entfernt und schließt den Zyklus, bevor er zur Laufzeit einer wird.
 import type { TaskIndex } from "./taskIndex";
 import { isInboxLink, isInboxName, baseName } from "./taskService";
+import { matchesProperties, type PropertyCriteria } from "./taskProperties";
 import { t, projectDisplayName } from "./i18n";
 import { groupLabel } from "./format";
 import { isDone, isTrashed } from "./statuses";   // statuses importiert nur types+i18n -> kein Zyklus
@@ -56,6 +57,7 @@ export interface FilterCriteria {
   priorities: Priority[];  prioritiesNot: Priority[];              // ✓ / −
   labels: string[];        labelsAll: string[]; labelsNot: string[];  // ✓ / + / −
   projects: string[];      projectsNot: string[];                 // ✓ / −  (Basenamen)
+  properties?: PropertyCriteria;
   subtaskMode: SubtaskFilter; // Unteraufgaben einbeziehen / nur sie / keine
   search: string;          // Freitext in Titel und Beschreibung ("" = keiner)
 }
@@ -86,6 +88,7 @@ export const DEFAULT_CRITERIA: FilterCriteria = {
   priorities: [], prioritiesNot: [],
   labels: [], labelsAll: [], labelsNot: [],
   projects: [], projectsNot: [],
+  properties: {},
   subtaskMode: "any",
   search: "",
 };
@@ -350,6 +353,7 @@ export function activeFacetCount(c: FilterCriteria): number {
   if (c.priorities.length || c.prioritiesNot.length) n++;
   if (c.labels.length || c.labelsAll.length || c.labelsNot.length) n++;
   if (c.projects.length || c.projectsNot.length) n++;
+  if (Object.keys(c.properties ?? {}).length) n++;
   if (c.subtaskMode !== "any") n++;
   if (c.search.trim()) n++;
   return n;
@@ -400,6 +404,7 @@ export function matchesTask(t: Task, c: FilterCriteria, today: string): boolean 
   // Status (einwertig): ✓ irgendeiner / − keiner
   if (c.statuses.length && !c.statuses.includes(t.status)) return false;
   if (c.statusesNot.includes(t.status)) return false;
+  if (c.properties && !matchesProperties(t.properties, c.properties)) return false;
   // Prioritäten (einwertig): ✓ irgendeine / − keine
   if (c.priorities.length && !c.priorities.includes(t.priority)) return false;
   if (c.prioritiesNot.includes(t.priority)) return false;

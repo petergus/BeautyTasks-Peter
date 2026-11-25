@@ -2352,6 +2352,7 @@ export default class BeautyTasksPlugin extends Plugin {
       const next = nextInstance(task, todayStr());
       if (next && (next.due || next.scheduled)) {
         await createTaskNote(this.app, this.settings, {
+          customProperties: task.properties,
           title: task.title,
           titleInFrontmatter: task.titleInFm,   // nächste Instanz wie die Vorlage
           priority: task.priority,
@@ -2387,6 +2388,7 @@ export default class BeautyTasksPlugin extends Plugin {
    *  und heißt „… (Kopie)". */
   async duplicateTask(task: Task): Promise<void> {
     const file = await createTaskNote(this.app, this.settings, {
+      customProperties: task.properties,
       title: task.title + " " + t("copy_suffix"),
       titleInFrontmatter: task.titleInFm,   // Kopie hält es wie das Original
       description: task.description,
@@ -2450,6 +2452,7 @@ export default class BeautyTasksPlugin extends Plugin {
       // bleibt bewusst datumsgetreu, s. beautytasks-templates-plan „Kontext").
       const d = opts.dates?.get(kid.path);
       const copy = await createTaskNote(this.app, this.settings, {
+        customProperties: kid.properties,
         title: kid.title,
         titleInFrontmatter: kid.titleInFm,
         description: kid.description,

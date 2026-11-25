@@ -2,6 +2,7 @@
 // Layout · Erledigte · Unteraufgaben · (nur volle Seiten) Anordnung · Filter · Zurücksetzen.
 // Hält den Stand lokal für sofortiges UI-Feedback und persistiert parallel über ctx.setOption
 // bzw. ctx.setLayout; die Kriterien des Ansichtsfilters gehen denselben Weg über ctx.setCriteria.
+import { renderPropertyFilter } from "./taskProperties";
 import { setIcon } from "obsidian";
 import { PageCtx, PageRef, pageInfo, facetsFor } from "./pageCtx";
 import { openPopover } from "./popover";
@@ -156,6 +157,10 @@ export function openViewPanel(anchor: HTMLElement, ctx: PageCtx): void {
         for (const f of buildFacets(ctx.plugin, facets, () => c, setCrit, "open")) {
           renderFacet(box, f, PANEL_STYLE, syncCount);
         }
+        renderPropertyFilter(box, c.properties ?? {}, (properties) => {
+          setCrit({ properties });
+          syncCount();
+        });
         // Brücke zum gespeicherten Filter: was hier eingestellt ist, lässt sich als Filternotiz
         // festhalten – mitsamt der Achse dieser Seite (s. presetFor). Ohne diesen Weg stünden
         // zwei Filtersysteme unverbunden nebeneinander.

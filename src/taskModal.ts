@@ -450,7 +450,7 @@ export class TaskModal extends Modal {
     if (!title) { new Notice(t("err_enter_taskname")); return; }
     await this.persist();   // laufende Bearbeitung sichern, bevor kopiert wird
     const file = await createTaskNote(this.app, this.plugin.settings, {
-      ...this.f, title: title + " " + t("copy_suffix"), status: firstOpenStatus(),
+      ...this.f, customProperties: this.existing?.properties, title: title + " " + t("copy_suffix"), status: firstOpenStatus(),
       titleInFrontmatter: this.existing?.titleInFm,   // Kopie hält es wie das Original
       parent: this.f.parent ?? this.opts.parent ?? null,
     }, this.editScope.target);

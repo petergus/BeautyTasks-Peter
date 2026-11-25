@@ -1,3 +1,4 @@
+import { renderPropertyFilter } from "./taskProperties";
 // Editor für einen gespeicherten Filter (Vorschlag 3 „Smart List"). Bearbeitet EINE
 // Kopie aus FilterCriteria + ViewOptions und zeigt live die Trefferzahl. Anlegen = neue
 // type:filter-Notiz, Bearbeiten = bestehende aktualisieren. Facetten sind implizit UND;
@@ -105,6 +106,10 @@ export class FilterModal extends Modal {
       renderFacet(contentEl, f, MODAL_STYLE, () => this.refresh());
     }
 
+    renderPropertyFilter(contentEl, this.c.properties ?? {}, (properties) => {
+      this.c = { ...this.c, properties };
+      this.refresh();
+    });
     const searchIn = filterRow(contentEl, t("filter_search")).createEl("input", { type: "text", cls: "bt-filter-input" });
     searchIn.placeholder = t("filter_search_ph");
     searchIn.value = this.c.search;

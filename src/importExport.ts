@@ -1,3 +1,4 @@
+import { customTaskProperties } from "./taskProperties";
 import { App, FuzzySuggestModal, TFile, normalizePath } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { BeautyTasksSettings, Priority, TaskStatus, Task } from "./types";
@@ -37,6 +38,7 @@ export interface ExportTask {
   duration: number | null;
   start: string | null;
   project: string | null;   // Basename der zugeordneten Liste (Projekt ODER Bereich – Typ steht in `lists`)
+  customProperties?: Readonly<Record<string, unknown>>;
   projectPath?: string;      // Vault-relative identity in new exports
   parent: string | null;
   labels: string[];
@@ -169,6 +171,7 @@ export function toExportTask(tk: Task, body = ""): ExportTask {
     start: tk.start,
     project: tk.project ? baseName(tk.project) : null,
     projectPath: tk.project ?? undefined,
+    customProperties: tk.properties,
     parent: tk.parent ? baseName(tk.parent) : null,
     labels: tk.labels,
     recurrence: tk.recurrence,
@@ -328,7 +331,7 @@ async function writeImportedTask(app: App, settings: BeautyTasksSettings, et: Ex
     const fm = importedTaskFrontmatter(et, fieldKey("type"), titleKey());
     fm.project = projectPath ? projectWikiLink(projectPath) : null;
     // Der Body kommt UNTER die (leere) Titelzeile – wörtlich so, wie er exportiert wurde.
-    return { frontmatter: fm,
+    return { frontmatter: { ...customTaskProperties(et.customProperties ?? {}), ...fm },
       body: newTaskBody(et.title, true) + (body ? body + "\n" : "") };
   });
 }
@@ -338,7 +341,7 @@ async function writeImportedList(app: App, settings: BeautyTasksSettings, list: 
   const explicitPath = list.path;
   const folder = explicitPath ? explicitPath.split("/").slice(0, -1).join("/") : settings.projectsFolder;
   if (explicitPath && (explicitPath !== taskFolderPath(explicitPath) || !explicitPath.endsWith(".md")
-      || /[\[\]#]/.test(explicitPath))) {
+      || /[[\]#]/.test(explicitPath))) {
     throw new Error(t("err_task_project_unresolved", explicitPath));
   }
   if (folder) await ensureFolder(app, folder);

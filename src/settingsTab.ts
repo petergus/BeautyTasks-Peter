@@ -8,6 +8,7 @@ import { DEFAULT_CALENDAR_NAME, CalendarInfo } from "./gcalSync";
 import { FieldId, FIELD_IDS, normalizeFieldName, allFieldNames } from "./fieldNames";
 import { PlanTabId, readPlanTabs, dailyNotesEnabled, forceListLeft } from "./planTabs";
 import { t } from "./i18n";
+import { bindPropertyRules, propertyRules } from "./taskProperties";
 import { setProjectNaming, taskFolderPath } from "./taskService";
 import { tip } from "./tooltip";
 
@@ -411,6 +412,16 @@ export class BeautyTasksSettingTab extends PluginSettingTab {
         void p.saveSettings();
       });
     });
+
+    new Setting(containerEl).setName(t("set_task_default_properties"))
+      .setDesc(t("set_task_default_properties_desc")).addTextArea((input) => {
+        input.inputEl.rows = 3;
+        input.setPlaceholder("owner: human\ncreated_by: human");
+        bindPropertyRules(input.inputEl, propertyRules(p.settings.taskDefaultProperties, false), false, (rules) => {
+          p.settings.taskDefaultProperties = propertyRules(rules, false);
+          void p.saveSettings();
+        });
+      });
 
     const refreshProjectNames = async (): Promise<void> => {
       setProjectNaming(this.app, p.settings);
