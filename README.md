@@ -281,7 +281,7 @@ color: "#4caf50"
 Your own notes start right here.
 ```
 
-The name always comes from the **file name**, never from the body or a `title:` field. That keeps one name for one thing: renaming the project renames the file, and Obsidian plus BeautyTasks update every `[[link]]` pointing at it.
+By default, projects and areas use the note filename as their display name. Under **Settings → BeautyTasks → Folders**, choose a frontmatter property (default `title`) or the parent folder. Missing titles and notes at the vault root fall back to the filename. Selectors show vault paths when names collide. New assignments store a path-based wikilink. A legacy link such as `[[PROJECT]]` is unresolved if several project notes have that filename. Use a full vault-relative link such as `[[Clients/Sales/PROJECT.md]]` to identify one.
 
 By default, notes live under these folders (all configurable in settings):
 
@@ -293,6 +293,10 @@ By default, notes live under these folders (all configurable in settings):
 | Attachments | `BeautyTasks/Attachments` |
 
 Projects and areas are the same kind of note (`type: project` / `type: area`), so they share one folder.
+
+**Store new tasks in** controls where to create assigned tasks. Choose the global tasks folder, the folder containing the selected project or area note, or a relative subfolder such as `Tasks` (the default subfolder name). Unassigned tasks use the global tasks folder in every mode. If you change a task's project later, move its Markdown file manually if you want the folder to match.
+
+**Default task properties** accepts optional YAML such as `owner: human` and `created_by: human` on separate lines. Defaults start empty and apply to new task notes, with explicit values taking precedence. In a saved filter or a page's display filter, enter the same YAML syntax under **Custom properties** to match exact string, number, or boolean values. Use `owner: null` to match tasks with an absent or null owner. These rules combine with the selected statuses and other criteria.
 
 ## Google Calendar sync
 
