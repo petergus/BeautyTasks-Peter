@@ -1,7 +1,7 @@
 import { Modal, TFile, Notice, setIcon, Platform, HoverPopover } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { Task, TaskStatus } from "./types";
-import { createTaskNote, listProjectsAndAreas, projectLabel, projectWikiLink, knownProjectNames, createProjectNote, todayIso, ensureCanonicalFm, isInboxLink, copyTaskLink, setTaskTitle, TaskFields, baseName, EditScope } from "./taskService";
+import { createTaskNote, listProjectsAndAreas, projectLabel, projectWikiLink, knownProjectNames, createProjectNote, todayIso, ensureCanonicalFm, isInboxLink, copyTaskLink, setTaskTitle, TaskFields, EditScope } from "./taskService";
 import { formatDateTime, combineDT } from "./format";
 import { openPopover, popRow } from "./popover";
 import { applyQuickEntry, emptyQuickEntryState, escapeTriggers, QuickEntryState } from "./quickEntry";
@@ -68,7 +68,7 @@ export class TaskModal extends Modal {
           scheduled: existing.scheduled, scheduledTime: existing.scheduledTime, duration: existing.duration,
           priority: existing.priority, recurrence: existing.recurrence, recurBasis: existing.recurBasis,
           project: existing.project,
-          parent: existing.parent ? baseName(existing.parent) : null,
+          parent: existing.parent,
           labels: [...existing.labels],
           reminders: [...(existing.reminders ?? [])],
           description: existing.description,   // aus dem Frontmatter (kein Body-Read mehr nötig)
@@ -219,7 +219,7 @@ export class TaskModal extends Modal {
       // persist(), damit eine noch nicht angelegte Aufgabe den Kommentar beim Anlegen mitschreibt.
       this.subs?.flushDraft();
       this.log?.flushDraft();
-      void this.persist();
+      void this.persist().catch((error) => console.error("BeautyTasks: save task failed", error));
     }
     this.subs?.unload();
     this.log?.unload();
@@ -457,7 +457,7 @@ export class TaskModal extends Modal {
     await this.log.flush(file);
     // Unteraufgaben (rekursiv) mitkopieren, verankert an der neuen Hauptkopie –
     // die Rekursion lebt in main.ts (gemeinsam mit dem Zeilen-Kontextmenü).
-    if (this.existing) await this.plugin.duplicateSubtree(this.existing.path, file.basename, { target: this.editScope.target, from: this.editScope.index });
+    if (this.existing) await this.plugin.duplicateSubtree(this.existing.path, file.path, { target: this.editScope.target, from: this.editScope.index });
     new Notice(t("msg_duplicated"));
     this.close();
   }
@@ -547,7 +547,7 @@ export class TaskModal extends Modal {
    *  im Vorlagen-Index, und im Aufgaben-Index fände man sie nie – die Brotkrume fehlte dann. */
   private parentTask(): Task | null {
     if (!this.f.parent) return null;
-    return this.editScope.index.all().find((tk) => baseName(tk.path) === this.f.parent) ?? null;
+    return this.editScope.index.all().find((tk) => tk.path === this.f.parent) ?? null;
   }
 
   /** Elternaufgabe in ihrer Liste anzeigen (wie die Lupe in der Suche: hinspringen + kurz
@@ -632,7 +632,7 @@ export class TaskModal extends Modal {
     if (!this.existing) return;
     const parent = this.existing;
     const parentProject = parent.project ?? undefined;
-    const parentBase = baseName(parent.path);
+    const parentBase = parent.path;
     // Elternmodal bleibt offen (stacked): nach dem Anlegen steht man wieder in der Hauptaufgabe,
     // und deren Liste zeigt die neue Unteraufgabe sofort.
     new TaskModal(this.plugin, undefined, parentProject, { hideProjekt: true, parent: parentBase, defaultTitle: title, stacked: true, scope: this.opts.scope }).open();
@@ -661,7 +661,7 @@ export class TaskModal extends Modal {
     // (sie leeren ihr Feld), der zweite Aufruf aus onClose läuft also ins Leere.
     this.subs?.flushDraft();
     this.log?.flushDraft();
-    await this.persist();
+    try { await this.persist(); } catch { return; }
     this.close();
   }
 
@@ -699,7 +699,8 @@ export class TaskModal extends Modal {
         if (title !== this.existing.title) await setTaskTitle(this.app, file, title);
       }
     } else {
-      const file = await createTaskNote(this.app, this.plugin.settings, { ...this.f, title, parent: this.f.parent ?? this.opts.parent ?? null }, this.editScope.target);
+      const file = await createTaskNote(this.app, this.plugin.settings, { ...this.f, title, parent: this.f.parent ?? this.opts.parent ?? null }, this.editScope.target)
+        .catch((error: unknown) => { this.persisted = false; throw error; });
       await this.log.flush(file);
     }
   }

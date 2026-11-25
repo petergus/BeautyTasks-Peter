@@ -1,4 +1,4 @@
-import { App, Notice, TFile, normalizePath, stringifyYaml } from "obsidian";
+import { App, Notice, TFile, TFolder, normalizePath, stringifyYaml } from "obsidian";
 import { BeautyTasksSettings, Priority, Task, TaskStatus } from "./types";
 import type { ShiftedDates } from "./templatePlan";
 import { combineDT, localStamp } from "./format";
@@ -95,11 +95,11 @@ export interface TaskFields {
   scheduledTime?: string | null;
   duration?: number | null;     // Minuten (Event-Länge)
   priority?: Priority;
-  project?: string | null;   // Projekt-Basename (nicht Pfad)
+  project?: string | null;   // Pfad der Projekt-/Bereichsnotiz
   labels?: string[];
   recurrence?: string | null;
   recurBasis?: "due" | "done";
-  parent?: string | null;    // Basename der Eltern-Aufgabe
+  parent?: string | null;    // Pfad der Eltern-Aufgabe
   reminders?: string[];      // rohe Erinnerungs-Strings (siehe reminders.ts)
   sortOrder?: number | null; // manuelle Position (sort_order). Normalfall: weglassen -> lazy, kein
                              // Feld. Nur gesetzt, wenn eine Reihenfolge bewusst materialisiert wird
@@ -225,47 +225,115 @@ export interface DuplicateOpts {
   seen?: Set<string>;
 }
 
+/** Validate before normalizing, since normalization can hide an absolute or traversal path. */
+export function taskFolderPath(raw: string, allowRoot = false): string | null {
+  const path = raw.trim();
+  if (allowRoot && (path === "" || path === "." || path === "/")) return "";
+  if (!path || /[\\:*?"<>|\p{Cc}]/u.test(path)
+      || path.split("/").some((part) => !part.trim() || /^\.{1,2}$/.test(part.trim()))) return null;
+  return path;
+}
+
+export function resolveTaskDestination(
+  app: App, settings: BeautyTasksSettings, project: string | null | undefined, target?: NoteTarget,
+): { folder: string; project: string | null } {
+  const assigned = isInboxLink(project) ? null : project;
+  const projectPath = assigned ? resolveProjectReference(app, assigned, "") : null;
+  if (assigned && !projectPath) throw new Error(t("err_task_project_unresolved", assigned));
+  if (projectPath && /[\[\]|#]/.test(projectPath)) {
+    throw new Error(t("err_task_project_unresolved", projectPath));
+  }
+  let folder = taskFolderPath(target?.folder ?? settings.itemsFolder, true);
+  if (!target && projectPath && (settings.taskStorageMode === "project" || settings.taskStorageMode === "subfolder")) {
+    const parent = projectPath.split("/").slice(0, -1).join("/");
+    folder = taskFolderPath(parent, true);
+    if (folder !== null && settings.taskStorageMode === "subfolder") {
+      const subfolder = taskFolderPath(settings.projectTasksSubfolder);
+      folder = subfolder === null ? null : [folder, subfolder].filter(Boolean).join("/");
+    }
+  }
+  if (folder === null) throw new Error(t("err_task_folder_invalid"));
+  return { folder, project: projectPath };
+}
+
+async function ensureTaskFolder(app: App, folder: string): Promise<void> {
+  if (!folder) return;
+  let path = "";
+  for (const part of folder.split("/")) {
+    path = path ? path + "/" + part : part;
+    const existing = app.vault.getAbstractFileByPath(path);
+    if (existing instanceof TFolder) continue;
+    if (existing) throw new Error(t("err_task_folder_blocked", path));
+    try { await app.vault.createFolder(path); }
+    catch (error) {
+      // Another creation may have made the folder after our lookup.
+      if (!(app.vault.getAbstractFileByPath(path) instanceof TFolder)) throw error;
+    }
+  }
+}
+
+/** Shared writer for task creation and imports. Obsidian's create never modifies an existing file. */
+export async function writeNewTaskFile(
+  app: App, settings: BeautyTasksSettings, title: string, project: string | null | undefined,
+  note: (projectPath: string | null) => { frontmatter: Record<string, unknown>; body: string },
+  target?: NoteTarget,
+): Promise<TFile> {
+  try {
+    const dest = resolveTaskDestination(app, settings, project, target);
+    await ensureTaskFolder(app, dest.folder);
+    const slug = slugify(title);
+    const { frontmatter, body } = note(dest.project);
+    const text = buildFrontmatter(frontmatter) + body;
+    for (let n = 1; ; n++) {
+      const name = slug + (n === 1 ? "" : " " + n) + ".md";
+      const path = dest.folder ? dest.folder + "/" + name : name;
+      if (app.vault.getAbstractFileByPath(path)) continue;
+      try { return await app.vault.create(path, text); }
+      catch (error) {
+        // Retry only if another note took the slot; keep other failures visible.
+        if (!app.vault.getAbstractFileByPath(path)) throw error;
+      }
+    }
+  } catch (error) {
+    new Notice(t("err_task_create", error instanceof Error ? error.message : String(error)));
+    throw error;
+  }
+}
+
 /** Neue Aufgaben-Notiz anlegen (kollisionssicherer Dateiname). */
 export async function createTaskNote(app: App, settings: BeautyTasksSettings, f: TaskFields, target?: NoteTarget): Promise<TFile> {
-  const folder = target?.folder ?? settings.itemsFolder;
-  await ensureFolder(app, folder);
-  const slug = slugify(f.title);
-  let dest = normalizePath(folder + "/" + slug + ".md");
-  let n = 2;
-  while (app.vault.getAbstractFileByPath(dest)) {
-    dest = normalizePath(folder + "/" + slug + " " + n + ".md"); n++;
-    if (n > 200) break;
-  }
   const status = f.status ?? firstOpenStatus();
   const jetzt = localStamp();
   const stamps = creationStamps(status, jetzt);
-  const fm = buildFrontmatter({
-    [fieldKey("type")]: target?.type ?? "task",
-    id: newId("t"),
-    // Regelfall: der Titel steht hier. Nur wenn er ausdrücklich in den Text soll, bleibt das
-    // Feld leer (null wird von buildFrontmatter verworfen) und newTaskBody schreibt die H1.
-    [titleKey()]: f.titleInFrontmatter === false ? null : f.title,
-    status,
-    completed: stamps.completed,   // null -> von buildFrontmatter verworfen
-    cancelled: stamps.cancelled,
-    priority: f.priority && f.priority !== "normal" ? f.priority : undefined,
-    due: f.due ? combineDT(f.due, f.dueTime) : null,
-    scheduled: f.scheduled ? combineDT(f.scheduled, f.scheduledTime) : null,
-    duration: f.duration ?? null,
-    project: f.project ? "[[" + f.project + "]]" : null,
-    parent: f.parent ? "[[" + f.parent + "]]" : null,
-    [fieldKey("labels")]: f.labels ?? [],
-    recurrence: f.recurrence ?? null,
-    recur_basis: f.recurrence && f.recurBasis === "done" ? "done" : null,
-    reminders: f.reminders ?? [],
-    sort_order: f.sortOrder ?? null,   // null -> von buildFrontmatter verworfen (lazy, kein Feld)
-    // Mit Uhrzeit (wie `completed`): sonst sind alle Aufgaben eines Tages beim Sortieren nach
-    // „Erstellt" gleichwertig und die Richtung bleibt ohne sichtbare Wirkung. Ältere Notizen
-    // behalten ihr reines Datum – der Vergleich in sortTasks kommt mit beidem zurecht.
-    created: jetzt,
-    description: (f.description ?? "").trim() || null,   // Beschreibung im Frontmatter, nicht im Body
-  });
-  return app.vault.create(dest, fm + newTaskBody(f.title, f.titleInFrontmatter !== false));
+  return writeNewTaskFile(app, settings, f.title, f.project, (projectPath) => ({
+    frontmatter: {
+      [fieldKey("type")]: target?.type ?? "task",
+      id: newId("t"),
+      // Regelfall: der Titel steht hier. Nur wenn er ausdrücklich in den Text soll, bleibt das
+      // Feld leer (null wird von buildFrontmatter verworfen) und newTaskBody schreibt die H1.
+      [titleKey()]: f.titleInFrontmatter === false ? null : f.title,
+      status,
+      completed: stamps.completed,   // null -> von buildFrontmatter verworfen
+      cancelled: stamps.cancelled,
+      priority: f.priority && f.priority !== "normal" ? f.priority : undefined,
+      due: f.due ? combineDT(f.due, f.dueTime) : null,
+      scheduled: f.scheduled ? combineDT(f.scheduled, f.scheduledTime) : null,
+      duration: f.duration ?? null,
+      project: projectPath ? projectWikiLink(projectPath) : null,
+      parent: f.parent ? "[[" + f.parent + "]]" : null,
+      [fieldKey("labels")]: f.labels ?? [],
+      recurrence: f.recurrence ?? null,
+      recur_basis: f.recurrence && f.recurBasis === "done" ? "done" : null,
+      reminders: f.reminders ?? [],
+      sort_order: f.sortOrder ?? null,   // null -> von buildFrontmatter verworfen (lazy, kein Feld)
+      // Mit Uhrzeit (wie `completed`): sonst sind alle Aufgaben eines Tages beim Sortieren nach
+      // „Erstellt" gleichwertig und die Richtung bleibt ohne sichtbare Wirkung. Ältere Notizen
+      // behalten ihr reines Datum – der Vergleich in sortTasks kommt mit beidem zurecht.
+      created: jetzt,
+      description: (f.description ?? "").trim() || null,   // Beschreibung im Frontmatter, nicht im Body
+    },
+    body: newTaskBody(f.title, f.titleInFrontmatter !== false),
+  }), target);
 }
 
 /** Titel einer bestehenden Aufgaben-Notiz setzen – nach der Kaskade aus taskTitle.ts.
@@ -369,7 +437,7 @@ export const isProjectType = (type: unknown): boolean => type === "project" || t
  * Native resolution handles qualified relative links using the source note's path.
  * Non-list notes cannot become projects, even if Obsidian resolves a link to one. */
 export function projectLinkTarget(value: unknown): string | null {
-  return typeof value === "string" ? value.match(/^\[\[([^|#\]]+)/)?.[1].trim() || null : null;
+  return typeof value === "string" ? value.match(/^\[\[([^|#\]]+)(?:[|#][^\]]*)?\]\]$/)?.[1].trim() || null : null;
 }
 
 const projectPathKey = (path: string): string => path.replace(/\.md$/i, "") + ".md";
@@ -426,6 +494,11 @@ export function projectName(file: TFile, fm: Record<string, unknown> | undefined
 }
 
 const pendingProjectTypes = new WeakMap<TFile, ProjItem["type"]>();
+
+export function rememberCreatedProject(file: TFile, type: ProjItem["type"]): void {
+  pendingProjectTypes.set(file, type);
+  projScan.clear();
+}
 
 const projScan = new ScanCache<ProjItem>(isProjectType, (app) =>
   app.vault.getMarkdownFiles().flatMap((f) => {
@@ -556,8 +629,7 @@ export async function createProjectNote(app: App, settings: BeautyTasksSettings,
   // Kein „# Name" mehr im Body: Der Name kommt aus dem Dateinamen, die Überschrift wäre redundant –
   // und der Body gehört ab hier vollständig dem Nutzer (s. „Projektnotiz öffnen").
   const file = await app.vault.create(dest, fm + "\n");
-  pendingProjectTypes.set(file, asArea ? "area" : "project");
-  projScan.clear();
+  rememberCreatedProject(file, asArea ? "area" : "project");
   return dest;
 }
 

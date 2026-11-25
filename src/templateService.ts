@@ -140,7 +140,7 @@ export async function saveAsTemplate(plugin: BeautyTasksPlugin, task: Task, kind
   }, target);
 
   await plugin.app.fileManager.processFrontMatter(root, (fm: Record<string, unknown>) => { fm[TEMPLATE_OF] = kind; });
-  await plugin.duplicateSubtree(task.path, root.basename, { target, project: null });
+  await plugin.duplicateSubtree(task.path, root.path, { target, project: null });
   return root.path;
 }
 
@@ -171,7 +171,7 @@ export async function saveProjectAsTemplate(plugin: BeautyTasksPlugin, projectPa
   // Papierkorb bleibt aussen vor (subtasksToDuplicate filtert ihn ohnehin, aber schon hier
   // gefiltert bleibt die Absicht sichtbar).
   const roots = plugin.index.all().filter((t) => t.project === projectPath && !t.parent && !isTrashed(t.status));
-  await plugin.duplicateSubtree(projectPath, root.basename, { target, project: null, roots });
+  await plugin.duplicateSubtree(projectPath, root.path, { target, project: null, roots });
   return root.path;
 }
 
@@ -246,7 +246,7 @@ export async function applyTemplate(plugin: BeautyTasksPlugin, rootPath: string,
     reminders: d ? [...d.reminders] : [...root.reminders],
   });
 
-  await plugin.duplicateSubtree(rootPath, created.basename, {
+  await plugin.duplicateSubtree(rootPath, created.path, {
     from: plugin.templates,
     dates,
     project: opts.project,

@@ -1,6 +1,6 @@
 import { App, Component, TFile, TFolder, Vault } from "obsidian";
 import { Task, Priority, BeautyTasksSettings } from "./types";
-import { archivedProjectPaths, isInboxName, isProjectType, resolveProjectPath, projectLabel, uniqueProjectBasename, allProjItems, baseName, isUnderFolder, folderPrefix, isUnderPrefix } from "./taskService";
+import { archivedProjectPaths, isInboxName, isProjectType, resolveProjectPath, projectLinkTarget, projectLabel, uniqueProjectBasename, allProjItems, baseName, isUnderFolder, folderPrefix, isUnderPrefix } from "./taskService";
 import { isKnownStatus, isOpen, isDone, isTrashed, firstOpenStatus } from "./statuses";
 import { titleKey, fmTitle, firstH1, resolveTitle } from "./taskTitle";
 import { fieldKey, labelKey } from "./fieldNames";
@@ -320,8 +320,10 @@ export class TaskIndex extends Component {
     const fm = cache?.frontmatter;
     if (!fm || fm[fieldKey("type")] !== this.scope.typeValue) return null;
     const link = (v: unknown): string | null => {
-      const m = typeof v === "string" ? v.match(/\[\[([^\]|#]+)/) : null;
-      const dest = m ? this.app.metadataCache.getFirstLinkpathDest(m[1].trim(), f.path) : null;
+      const target = projectLinkTarget(v);
+      if (!target) return null;
+      const dest = (target.endsWith(".md") ? this.app.vault.getAbstractFileByPath(target) : null)
+        ?? this.app.metadataCache.getFirstLinkpathDest(target, f.path);
       return dest ? dest.path : null;
     };
     const fromFm = fmTitle(fm[titleKey()]);

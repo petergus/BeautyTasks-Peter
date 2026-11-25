@@ -229,10 +229,14 @@ export class QuickAddModal extends Modal {
 
   /** Aufgabe anlegen und für die nächste offen bleiben (Multi-Add). Das gewählte Projekt bleibt
    *  erhalten; die Liste im Hintergrund aktualisiert sich über den Index-Listener von selbst. */
+  private submitting = false;
+
   private async submit(): Promise<void> {
+    if (this.submitting) return;
     const title = this.titleValue();
     if (!title) { new Notice(t("err_enter_taskname")); return; }
-    await createTaskNote(this.app, this.plugin.settings, {
+    this.submitting = true;
+    const file = await createTaskNote(this.app, this.plugin.settings, {
       title, status: this.f.status,
       due: this.f.due, dueTime: this.f.dueTime, duration: this.f.duration,
       scheduled: this.f.scheduled, scheduledTime: this.f.scheduledTime,
@@ -240,7 +244,8 @@ export class QuickAddModal extends Modal {
       recurrence: this.f.recurrence, recurBasis: this.f.recurBasis,
       reminders: this.f.reminders, parent: this.f.parent,
       project: this.f.project,
-    });
+    }).catch(() => null).finally(() => { this.submitting = false; });
+    if (!file) return;
     new Notice(t("qa_added"));
     // Für die nächste Aufgabe zurücksetzen (Projekt beibehalten).
     const project = this.f.project;

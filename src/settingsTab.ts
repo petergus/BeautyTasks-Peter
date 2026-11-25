@@ -8,7 +8,7 @@ import { DEFAULT_CALENDAR_NAME, CalendarInfo } from "./gcalSync";
 import { FieldId, FIELD_IDS, normalizeFieldName, allFieldNames } from "./fieldNames";
 import { PlanTabId, readPlanTabs, dailyNotesEnabled, forceListLeft } from "./planTabs";
 import { t } from "./i18n";
-import { setProjectNaming } from "./taskService";
+import { setProjectNaming, taskFolderPath } from "./taskService";
 import { tip } from "./tooltip";
 
 const CHIP_TIERS: ChipTier[] = ["shown", "onValue", "hidden"];
@@ -379,7 +379,7 @@ export class BeautyTasksSettingTab extends PluginSettingTab {
     const folderRow = (name: string, desc: string, get: () => string, set: (v: string) => void) => {
       new Setting(containerEl).setName(name).setDesc(desc).addText((text) => {
         text.setValue(get());
-        const save = (raw: string) => { const v = normalizePath(raw.trim()); if (v && v !== ".") { set(v); void p.saveSettings(); } };
+        const save = (raw: string) => { const v = taskFolderPath(raw); if (v) { set(v); void p.saveSettings(); } };
         text.onChange(save);
         new FolderSuggest(this.app, text.inputEl, (path) => { text.setValue(path); save(path); });
       });
@@ -388,6 +388,29 @@ export class BeautyTasksSettingTab extends PluginSettingTab {
     folderRow(t("set_folder_projects"), t("set_folder_projects_desc"), () => p.settings.projectsFolder, (v) => (p.settings.projectsFolder = v));
     folderRow(t("set_folder_templates"), t("set_folder_templates_desc"), () => p.settings.templatesFolder, (v) => (p.settings.templatesFolder = v));
     folderRow(t("set_folder_attachments"), t("set_folder_attachments_desc"), () => p.settings.attachmentsFolder, (v) => (p.settings.attachmentsFolder = v));
+
+    new Setting(containerEl).setName(t("set_task_storage")).addDropdown((dd) => dd
+      .addOption("global", t("set_folder_items"))
+      .addOption("project", t("set_task_storage_project"))
+      .addOption("subfolder", t("set_task_storage_subfolder"))
+      .setValue(p.settings.taskStorageMode).onChange(async (value) => {
+        p.settings.taskStorageMode = value as typeof p.settings.taskStorageMode;
+        await p.saveSettings();
+      }));
+    new Setting(containerEl).setName(t("set_task_subfolder")).addText((input) => {
+      input.setValue(p.settings.projectTasksSubfolder).setPlaceholder("Tasks");
+      input.inputEl.addEventListener("change", () => {
+        const folder = taskFolderPath(input.getValue().trim() || "Tasks");
+        if (folder === null) {
+          input.setValue(p.settings.projectTasksSubfolder);
+          new Notice(t("err_task_folder_invalid"));
+          return;
+        }
+        p.settings.projectTasksSubfolder = folder;
+        input.setValue(folder);
+        void p.saveSettings();
+      });
+    });
 
     const refreshProjectNames = async (): Promise<void> => {
       setProjectNaming(this.app, p.settings);

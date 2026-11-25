@@ -12,7 +12,7 @@ import { openDatePicker } from "./datePicker";
 import { formatReminder } from "./reminders";
 import { openPopover, popRow } from "./popover";
 import { TaskPickerModal } from "./searchModal";
-import { slugify, todayIso, baseName } from "./taskService";
+import { slugify, todayIso } from "./taskService";
 import { t } from "./i18n";
 import { tip, tipWhenClipped, isClipped } from "./tooltip";
 import { firstOccurrence } from "./recurrence";
@@ -319,7 +319,7 @@ function openReminders(host: ChipHost, anchor: HTMLElement): void {
 /** Titel der aktuell gewählten Elternaufgabe (für Chip-Label) oder null. */
 function parentTitle(host: ChipHost): string | null {
   if (!host.f.parent) return null;
-  return host.plugin.index.all().find((tk) => baseName(tk.path) === host.f.parent)?.title ?? host.f.parent;
+  return host.plugin.index.all().find((tk) => tk.path === host.f.parent)?.title ?? host.f.parent;
 }
 
 function openParent(host: ChipHost): void {
@@ -330,7 +330,7 @@ function openParent(host: ChipHost): void {
   }
   const items = host.plugin.index.all().filter((tk) => !isTrashed(tk.status) && !exclude.has(tk.path));
   new TaskPickerModal(host.app, items, t("pick_parent"), (parent) => {
-    host.f.parent = baseName(parent.path);
+    host.f.parent = parent.path;
     host.onParentPicked?.(parent.project);   // Projekt erben (wie „+ Subtask")
     host.rerender();
   }).open();

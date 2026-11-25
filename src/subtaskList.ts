@@ -263,7 +263,7 @@ export class SubtaskList {
       await createTaskNote(this.plugin.app, this.plugin.settings, {
         ...r.fields, title,
         project: this.host.projectBase(),
-        parent: parent.path.split("/").pop()!.replace(/\.md$/, ""),
+        parent: parent.path,
       }, this.host.scope().target);
     } catch (err) {
       console.error("BeautyTasks: create subtask failed", err);

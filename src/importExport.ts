@@ -1,7 +1,7 @@
 import { App, FuzzySuggestModal, TFile, normalizePath } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { BeautyTasksSettings, Priority, TaskStatus, Task } from "./types";
-import { buildFrontmatter, ensureFolder, slugify, newId, todayIso, createProjectNote, listManaged, baseName, ProjItem } from "./taskService";
+import { buildFrontmatter, ensureFolder, slugify, newId, todayIso, createProjectNote, listManaged, baseName, ProjItem, projectItem, resolveProjectReference, rememberCreatedProject, writeNewTaskFile, projectWikiLink, taskFolderPath } from "./taskService";
 import { titleKey, newTaskBody, findH1LineInBody } from "./taskTitle";
 import { fieldKey } from "./fieldNames";
 import { combineDT } from "./format";
@@ -37,6 +37,7 @@ export interface ExportTask {
   duration: number | null;
   start: string | null;
   project: string | null;   // Basename der zugeordneten Liste (Projekt ODER Bereich – Typ steht in `lists`)
+  projectPath?: string;      // Vault-relative identity in new exports
   parent: string | null;
   labels: string[];
   recurrence: string | null;
@@ -58,6 +59,7 @@ export interface ExportTask {
  *  kennt – so kommen Bereiche beim Import wieder als Bereich (nicht als Projekt) zurück. */
 export interface ExportList {
   name: string;
+  path?: string;
   type: "project" | "area";
   color: string | null;
   archived: boolean;
@@ -166,6 +168,7 @@ export function toExportTask(tk: Task, body = ""): ExportTask {
     duration: tk.duration,
     start: tk.start,
     project: tk.project ? baseName(tk.project) : null,
+    projectPath: tk.project ?? undefined,
     parent: tk.parent ? baseName(tk.parent) : null,
     labels: tk.labels,
     recurrence: tk.recurrence,
@@ -203,7 +206,7 @@ const BERECHNETE_SYMBOLE = new Set(["circle-small", "folder"]);
 export function toExportList(p: ProjItem): ExportList {
   const icon = p.icon && !BERECHNETE_SYMBOLE.has(p.icon) ? p.icon : null;
   return {
-    name: p.name, type: p.type, color: p.color, archived: p.archived,
+    name: p.name, path: p.path, type: p.type, color: p.color, archived: p.archived,
     icon, description: p.description || "", hidden: p.hidden,
   };
 }
@@ -319,28 +322,40 @@ export function parseExport(raw: string): ExportData | null {
 /** Eine importierte Aufgabe als Notiz schreiben. Übertragen wird, was `ExportTask` führt – NICHT
  *  der Notiz-Body und nicht die Definitionen eigener Status; beides ist in importExport.ts oben
  *  benannt. („Verlustfrei" stand hier einmal und war schon damals nicht wahr.) */
-async function writeImportedTask(app: App, settings: BeautyTasksSettings, et: ExportTask): Promise<void> {
-  await ensureFolder(app, settings.itemsFolder);
-  const slug = slugify(et.title);
-  let dest = normalizePath(settings.itemsFolder + "/" + slug + ".md");
-  let n = 2;
-  while (app.vault.getAbstractFileByPath(dest)) { dest = normalizePath(settings.itemsFolder + "/" + slug + " " + n + ".md"); n++; if (n > 500) break; }
-  const fm = buildFrontmatter(importedTaskFrontmatter(et, fieldKey("type"), titleKey()));
-  // Der Body kommt UNTER die (leere) Titelzeile – wörtlich so, wie er exportiert wurde.
+async function writeImportedTask(app: App, settings: BeautyTasksSettings, et: ExportTask, project: string | null): Promise<void> {
   const body = (et.body ?? "").trim();
-  await app.vault.create(dest, fm + newTaskBody(et.title, true) + (body ? body + "\n" : ""));
+  await writeNewTaskFile(app, settings, et.title, project, (projectPath) => {
+    const fm = importedTaskFrontmatter(et, fieldKey("type"), titleKey());
+    fm.project = projectPath ? projectWikiLink(projectPath) : null;
+    // Der Body kommt UNTER die (leere) Titelzeile – wörtlich so, wie er exportiert wurde.
+    return { frontmatter: fm,
+      body: newTaskBody(et.title, true) + (body ? body + "\n" : "") };
+  });
 }
 
 /** Eine importierte Liste mit KORREKTEM Typ (Projekt/Bereich) + Farbe/Archiv-Status anlegen. */
-async function writeImportedList(app: App, settings: BeautyTasksSettings, list: ExportList): Promise<void> {
-  const folder = settings.projectsFolder;
-  await ensureFolder(app, folder);
+async function writeImportedList(app: App, settings: BeautyTasksSettings, list: ExportList): Promise<string> {
+  const explicitPath = list.path;
+  const folder = explicitPath ? explicitPath.split("/").slice(0, -1).join("/") : settings.projectsFolder;
+  if (explicitPath && (explicitPath !== taskFolderPath(explicitPath) || !explicitPath.endsWith(".md")
+      || /[\[\]#]/.test(explicitPath))) {
+    throw new Error(t("err_task_project_unresolved", explicitPath));
+  }
+  if (folder) await ensureFolder(app, folder);
   const base = slugify(list.name);
-  let dest = normalizePath(folder + "/" + base + ".md");
+  let dest = explicitPath ?? normalizePath(folder + "/" + base + ".md");
   let n = 2;
-  while (app.vault.getAbstractFileByPath(dest)) { dest = normalizePath(folder + "/" + base + " " + n + ".md"); n++; if (n > 200) break; }
-  const fm = buildFrontmatter(importedListFrontmatter(list, fieldKey("type")));
-  await app.vault.create(dest, fm + "\n# " + list.name + "\n");
+  if (!explicitPath) while (app.vault.getAbstractFileByPath(dest)) {
+    dest = normalizePath(folder + "/" + base + " " + n + ".md"); n++;
+  }
+  const props = importedListFrontmatter(list, fieldKey("type"));
+  const title = settings.projectNameProperty;
+  if (settings.projectNameMode === "property" && list.name !== baseName(dest)
+      && /^[A-Za-z][A-Za-z0-9_-]*$/.test(title) && !(title in props)) props[title] = list.name;
+  const fm = buildFrontmatter(props);
+  const file = await app.vault.create(dest, fm + "\n# " + list.name + "\n");
+  rememberCreatedProject(file, list.type === "area" ? "area" : "project");
+  return file.path;
 }
 
 /** Basenamen (lowercase) aller vorhandenen Projekt-/Bereich-Notizen. */
@@ -365,22 +380,26 @@ export async function importData(plugin: BeautyTasksPlugin, data: ExportData): P
   //    Vorhandene Notizen bleiben unangetastet (eine falsch als Projekt liegende Liste
   //    korrigiert der User mit einem Klick im ListManager → in Bereich umwandeln).
   const listNames = existingListNames(app);
+  const importedProjects = new Map<string, string>();
   let listsCreated = 0;
   for (const list of data.lists ?? []) {
     const key = list.name?.toLowerCase();
-    if (!key || listNames.has(key)) continue;
+    if (!key) continue;
+    if (list.path ? !!projectItem(app, list.path) || importedProjects.has(list.path) : listNames.has(key)) continue;
     listNames.add(key);
-    await writeImportedList(app, settings, list);
+    const path = await writeImportedList(app, settings, list);
+    importedProjects.set(list.path ?? key, path);
     listsCreated++;
   }
   // Fallback: von Aufgaben referenzierte Listen, die weder existieren noch im Manifest stehen
   //   (z. B. Alt-Export ohne `lists`), als Projekt anlegen, damit die Wikilinks auflösen.
   for (const et of data.tasks) {
     const key = et.project?.toLowerCase();
-    if (!et.project || !key || listNames.has(key)) continue;
+    if (!et.project || !key || listNames.has(key) || et.projectPath) continue;
     if (key === "inbox" || key === "eingang") continue;   // Inbox nie als Projekt anlegen (wird separat sichergestellt)
     listNames.add(key);
-    await createProjectNote(app, settings, et.project, false);
+    const path = await createProjectNote(app, settings, et.project, false);
+    importedProjects.set(key, path);
     listsCreated++;
   }
 
@@ -415,7 +434,9 @@ export async function importData(plugin: BeautyTasksPlugin, data: ExportData): P
     const key = fl.name?.trim().toLowerCase();
     if (!key || vorhandeneFilter.has(key)) continue;
     vorhandeneFilter.add(key);
-    await createFilterNote(app, settings, fl.name, fl.criteria, fl.options, fl.color ?? null, !!fl.hidden, fl.description ?? "");
+    const remap = (key: string): string => importedProjects.get(key) ?? importedProjects.get(key.toLowerCase()) ?? key;
+    const criteria = { ...fl.criteria, projects: fl.criteria.projects.map(remap), projectsNot: fl.criteria.projectsNot.map(remap) };
+    await createFilterNote(app, settings, fl.name, criteria, fl.options, fl.color ?? null, !!fl.hidden, fl.description ?? "");
     filtersCreated++;
   }
 
@@ -423,7 +444,11 @@ export async function importData(plugin: BeautyTasksPlugin, data: ExportData): P
   let created = 0, skipped = 0;
   for (const et of data.tasks) {
     if ((et.id && seenIds.has(et.id)) || (et.externalId && seenExt.has(et.externalId))) { skipped++; continue; }
-    await writeImportedTask(app, settings, et);
+    const project = et.projectPath
+      ? importedProjects.get(et.projectPath) ?? et.projectPath
+      : et.project ? importedProjects.get(et.project.toLowerCase())
+        ?? resolveProjectReference(app, et.project, "") ?? et.project : null;
+    await writeImportedTask(app, settings, et, project);
     if (et.id) seenIds.add(et.id);
     if (et.externalId) seenExt.add(et.externalId);
     created++;

@@ -35,6 +35,7 @@ function welt(dateien: Datei[]) {
   const app = {
     vault: {
       getMarkdownFiles: () => dateien,
+      getAbstractFileByPath: (path: string) => finde({ path }) ?? null,
       cachedRead: () => Promise.resolve(""),
       on: (n: string, cb: (...a: never[]) => void) => on("vault:" + n, cb),
       offref: () => { /* für diesen Test unerheblich */ },

@@ -82,7 +82,7 @@ describe("Aufgabe → Export → Frontmatter", () => {
 describe("Liste → Export → Frontmatter", () => {
   it("bringt Symbol, Beschreibung und Ausgeblendet mit (neu in v3)", () => {
     const el = toExportList(LISTE);
-    expect(el).toEqual({ name: "Haus", type: "project", color: "#e05c4a", archived: true, icon: "home", description: "Alles rund ums Haus", hidden: true });
+    expect(el).toEqual({ name: "Haus", path: LISTE.path, type: "project", color: "#e05c4a", archived: true, icon: "home", description: "Alles rund ums Haus", hidden: true });
     const fm = importedListFrontmatter(el, "type");
     expect(fm.type).toBe("project");
     expect(fm.icon).toBe("home");

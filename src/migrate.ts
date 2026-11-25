@@ -1,6 +1,6 @@
 import { App, TFile, normalizePath, stringifyYaml } from "obsidian";
 import { BeautyTasksSettings, TaskStatus, Priority } from "./types";
-import { todayIso } from "./taskService";
+import { todayIso, rememberCreatedProject, writeNewTaskFile, projectWikiLink } from "./taskService";
 import { titleKey } from "./taskTitle";
 import { fieldKey } from "./fieldNames";
 
@@ -83,11 +83,8 @@ async function detailBody(app: App, base: string): Promise<string> {
   return txt.trim();
 }
 
-/** Importiert alle Aufgaben aus Tasks/Lists/ in Frontmatter-Notizen. Idempotent
- *  (existiert die Zieldatei schon, wird sie übersprungen). Liefert die Anzahl neu
- *  angelegter Aufgaben. */
+/** Importiert alle Aufgaben aus Tasks/Lists/ in Frontmatter-Notizen. Liefert die Anzahl neu angelegter Aufgaben. */
 export async function runMigration(app: App, settings: BeautyTasksSettings): Promise<number> {
-  await ensureFolder(app, settings.itemsFolder);
   await ensureFolder(app, settings.projectsFolder);
 
   const lists = app.vault.getMarkdownFiles()
@@ -102,7 +99,8 @@ export async function runMigration(app: App, settings: BeautyTasksSettings): Pro
     // Projekt-Notiz anlegen, falls fehlt.
     const projPath = normalizePath(settings.projectsFolder + "/" + slugify(projectName) + ".md");
     if (!app.vault.getAbstractFileByPath(projPath)) {
-      await app.vault.create(projPath, frontmatter({ [fieldKey("type")]: "project", id: newId("p"), status: "active", icon: "folder" }) + "\n# " + projectName + "\n");
+      const created = await app.vault.create(projPath, frontmatter({ [fieldKey("type")]: "project", id: newId("p"), status: "active", icon: "folder" }) + "\n# " + projectName + "\n");
+      rememberCreatedProject(created, "project");
     }
 
     const lines = (await app.vault.read(list)).split("\n");
@@ -111,17 +109,7 @@ export async function runMigration(app: App, settings: BeautyTasksSettings): Pro
       const p = parseLine(line);
       if (!p || !p.title) continue;
 
-      let slug = slugify(p.title);
-      let dest = normalizePath(settings.itemsFolder + "/" + slug + ".md");
-      let n = 2;
-      while (app.vault.getAbstractFileByPath(dest)) {            // Kollision/Idempotenz
-        // gleicher Titel im selben Projekt? -> als bereits importiert überspringen.
-        dest = normalizePath(settings.itemsFolder + "/" + slug + " " + n + ".md"); n++;
-        if (n > 50) break;
-      }
-      if (app.vault.getAbstractFileByPath(dest)) continue;
-
-      const fm = frontmatter({
+      const fm = {
         [fieldKey("type")]: "task",
         id: newId("t"),
         [titleKey()]: p.title,
@@ -129,19 +117,19 @@ export async function runMigration(app: App, settings: BeautyTasksSettings): Pro
         priority: p.priority === "normal" ? undefined : p.priority,
         due: p.due,
         scheduled: p.scheduled,
-        project: "[[" + projectName + "]]",
+        project: projectWikiLink(projPath),
         labels: p.labels,
         recurrence: p.recurrence,
         created: today,
         completed: p.completed,
         cancelled: p.cancelled,
-      });
+      };
       let body = "";
       if (p.detailsBase) {
         const db = await detailBody(app, p.detailsBase);
         if (db) body += "\n" + db + "\n";
       }
-      await app.vault.create(dest, fm + "\n" + body);
+      await writeNewTaskFile(app, settings, p.title, projPath, () => ({ frontmatter: fm, body: "\n" + body }));
       created++;
     }
   }

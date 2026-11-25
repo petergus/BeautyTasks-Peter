@@ -137,6 +137,8 @@ export type MetaColorKey =
  */
 export interface BeautyTasksSettings {
   itemsFolder: string;
+  taskStorageMode: "global" | "project" | "subfolder";
+  projectTasksSubfolder: string;
   projectNameMode: "filename" | "property" | "folder";
   projectNameProperty: string;
   projectsFolder: string;   // Projekte UND Bereiche liegen hier (Bereich = type:area)
@@ -209,6 +211,8 @@ export interface BeautyTasksSettings {
  */
 export const DEFAULT_SETTINGS: BeautyTasksSettings = {
   itemsFolder: "BeautyTasks/Items",
+  taskStorageMode: "global",
+  projectTasksSubfolder: "Tasks",
   projectNameMode: "filename",
   projectNameProperty: "title",
   projectsFolder: "BeautyTasks/Projects",

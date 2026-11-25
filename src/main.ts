@@ -20,7 +20,7 @@ import { createTaskNote, transitionStamps, createProjectNote, setProjectType, se
 import { splitContent, isDocumentBody, hasOwnContent, ensureNoteLinkLog, writeDescription, writeLog, parseDetailLog, nowLogTs, LOG_HEADING } from "./detailLog";
 import { titleKey, fmTitle, firstH1, findH1Line, findH1LineInBody, titleToStore, dropHeadingLine } from "./taskTitle";
 import { FieldId, fieldKey, initFieldNames, allFieldNames, isTypeRenameTarget, labelKey } from "./fieldNames";
-import { clearScanCaches, noteScanChanged, noteScanGone } from "./scanCache";
+import { noteScanChanged, noteScanGone } from "./scanCache";
 
 /** Je Feld ein eigener Bestaetigungstext – die Folgen unterscheiden sich zu sehr fuer einen
  *  gemeinsamen Satz: `type` schreibt vault-weit um, `title` und `labels` nur Aufgaben. */
@@ -304,10 +304,7 @@ export default class BeautyTasksPlugin extends Plugin {
   private wireScanCaches(): void {
     const { metadataCache: mc, vault } = this.app;
     this.registerEvent(mc.on("changed", (f) => noteScanChanged(this.app, f)));
-    // Beim "create" ist das Frontmatter noch nicht geparst – der Typ wäre also nicht lesbar und
-    // eine gezielte Prüfung ginge ins Leere (derselbe Grund, aus dem TaskIndex dort einen Timer
-    // stellt). Verwerfen kostet nichts, neu angelegte Notizen sind selten.
-    this.registerEvent(vault.on("create", (f) => { if (f instanceof TFile && f.extension === "md") clearScanCaches(); }));
+    // Neue Notizen werden relevant, sobald ihr Typ im Metadaten-Cache bekannt ist.
     this.registerEvent(vault.on("delete", (f) => noteScanGone(f.path)));
     // Umbenennen: unter dem alten Pfad ist sie weg, unter dem neuen (mit neuem Namen!) da.
     this.registerEvent(vault.on("rename", (f, old) => {
@@ -2402,9 +2399,9 @@ export default class BeautyTasksPlugin extends Plugin {
       labels: [...task.labels],
       recurrence: task.recurrence, recurBasis: task.recurBasis,
       reminders: [...task.reminders],
-      parent: task.parent ? baseName(task.parent) : null,
+      parent: task.parent,
     });
-    await this.duplicateSubtree(task.path, file.basename);
+    await this.duplicateSubtree(task.path, file.path);
     new Notice(t("msg_duplicated"));
   }
 
@@ -2427,7 +2424,7 @@ export default class BeautyTasksPlugin extends Plugin {
 
   /**
    * Die SICHTBAREN Unteraufgaben unter `srcParentPath` (nicht die im Papierkorb, s.
-   * subtasksToDuplicate) als Kopien unter `newParentBase` neu anlegen, rekursiv über die ganze
+   * subtasksToDuplicate) als Kopien unter `newParentPath` neu anlegen, rekursiv über die ganze
    * Tiefe. Wie die Hauptkopie startet jede Kopie auf „offen".
    *
    * Reihenfolge: die Kopien bekommen frische `sort_order`-Lücken (10, 20, 30 …) in der Reihenfolge
@@ -2435,7 +2432,7 @@ export default class BeautyTasksPlugin extends Plugin {
    * Geschwistergruppe; `sort_order` wird nur INNERHALB einer Gruppe verglichen. Es wird kein
    * bestehender Datensatz angefasst, also kann sich keine vorhandene Board-Position verschieben.
    */
-  async duplicateSubtree(srcParentPath: string, newParentBase: string, opts: DuplicateOpts = {}): Promise<void> {
+  async duplicateSubtree(srcParentPath: string, newParentPath: string, opts: DuplicateOpts = {}): Promise<void> {
     // Kreis-Schutz wie bei TaskIndex.descendants: `parent` ist ein von Hand schreibbares Feld.
     // Führt eine Aufgabe sich selbst (oder über eine Kette) als Elternaufgabe, lief diese
     // Rekursion endlos – und legte dabei bei JEDEM Durchlauf Notizen an. Anders als ein
@@ -2471,13 +2468,13 @@ export default class BeautyTasksPlugin extends Plugin {
         // detachTop: Beim Anwenden einer Projektvorlage werden die direkten Kinder der Wurzel
         // wieder zu eigenständigen Aufgaben des Zielprojekts – die Vorlagen-Wurzel wird ja zum
         // PROJEKT und nicht zu einer Aufgabe, die sie tragen könnte.
-        parent: opts.detachTop ? null : newParentBase,
+        parent: opts.detachTop ? null : newParentPath,
         sortOrder: order,
       }, opts.target);
       order += ORDER_GAP;
       gesehen.add(kid.path);
       // Ohne `roots` und `detachTop`: beide gelten ausdrücklich nur für die erste Ebene.
-      await this.duplicateSubtree(kid.path, copy.basename, { ...opts, roots: undefined, detachTop: false, seen: gesehen });
+      await this.duplicateSubtree(kid.path, copy.path, { ...opts, roots: undefined, detachTop: false, seen: gesehen });
     }
   }
 
