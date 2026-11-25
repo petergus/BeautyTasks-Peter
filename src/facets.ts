@@ -226,7 +226,6 @@ export function buildFacets(plugin: BeautyTasksPlugin, ids: readonly FacetId[],
       } });
     } else if (id === "projects") {
       const { bereiche, projekte } = listProjectsAndAreas(plugin.app);
-      const c = get();
       // Der Eingang kann unter mehreren Namen gespeichert sein („Inbox"/„Eingang", s. isInboxName) –
       // die Engine matcht ihn trotzdem, also ist er nie verwaist.
       const items = [...bereiche, ...projekte];

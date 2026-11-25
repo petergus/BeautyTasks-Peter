@@ -1,4 +1,4 @@
-import { Plugin, Notice, TFile, TFolder, Vault, TAbstractFile, WorkspaceLeaf, WorkspaceParent, PaneType, Platform, moment, setIcon, addIcon } from "obsidian";
+import { Plugin, Notice, TFile, TAbstractFile, WorkspaceLeaf, WorkspaceParent, PaneType, Platform, moment, setIcon, addIcon } from "obsidian";
 import { BeautyTasksSettings, Task, TaskStatus, Priority, StoredStatus, StatusKind, NavSection, NavSortMode, ChipId, ChipTier, CalEvent, DeviceState, DEFAULT_DEVICE_STATE } from "./types";
 import { isDone, initStatuses, ensureStatusInvariants, firstOpenStatus, firstDoneStatus, firstCancelledStatus, isTrashed, DEFAULT_STATUSES, statusLabel } from "./statuses";
 import { schemaVersionOf, pendingSteps, nextSchemaVersion } from "./schema";
@@ -16,7 +16,7 @@ import { PageRef, pageInfo, samePage } from "./pageCtx";
 import { activePlanTabs, pageNoteFile, openDailyNote, forceListLeft, NOTE_ICON, DAILY_ICON } from "./planTabs";
 import { TaskModal } from "./taskModal";
 import { QuickAddModal } from "./quickAddModal";
-import { createTaskNote, transitionStamps, createProjectNote, setProjectType, setProjectArchived, setNavHidden, setProjectColor, setProjectDescription, renameProjectNote, deleteProjectNote, normalizeLabel, listManaged, listProjectsAndAreas, ensureCanonicalFm, setProjectNaming, projectWikiLink, projectLinkTarget, isUnderFolder, INBOX_KEY, inboxNotePath, isInboxName, ProjItem, baseName, DuplicateOpts, ChildSource } from "./taskService";
+import { createTaskNote, transitionStamps, createProjectNote, setProjectType, setProjectArchived, setNavHidden, setProjectColor, setProjectDescription, renameProjectNote, deleteProjectNote, normalizeLabel, listManaged, allProjItems, listProjectsAndAreas, ensureCanonicalFm, setProjectNaming, projectItem, rememberCreatedProject, projectWikiLink, projectLinkTarget, isUnderFolder, INBOX_KEY, inboxNotePath, isInboxName, ProjItem, baseName, DuplicateOpts, ChildSource } from "./taskService";
 import { splitContent, isDocumentBody, hasOwnContent, ensureNoteLinkLog, writeDescription, writeLog, parseDetailLog, nowLogTs, LOG_HEADING } from "./detailLog";
 import { titleKey, fmTitle, firstH1, findH1Line, findH1LineInBody, titleToStore, dropHeadingLine } from "./taskTitle";
 import { FieldId, fieldKey, initFieldNames, allFieldNames, isTypeRenameTarget, labelKey } from "./fieldNames";
@@ -30,7 +30,7 @@ const CONFIRM_KEY: Record<FieldId, string> = {
 import { createFilterNote, updateFilterNote, deleteFilterNote, setFilterNavHidden, setFilterColor, renameFilterNote, listFilters, readFilter, FilterItem } from "./filterService";
 import { FilterCriteria, ViewOptions, DEFAULT_OPTIONS, DEFAULT_CRITERIA, countFilter, sortTasks, planReorder, collectTrashTargets, subtasksToDuplicate, ORDER_GAP } from "./filterEngine";
 import { ConfirmModal } from "./confirmModal";
-import { readNoteViewOptions, setNoteViewOption, readViewOptions, readNoteCriteria, setNoteCriteria, readCriteria, writeCriteria } from "./pageOptions";
+import { readNoteViewOptions, setNoteViewOption, readViewOptions, readNoteCriteria, setNoteCriteria, readPageCriteria, writePageCriteria, readCriteria, writeCriteria } from "./pageOptions";
 import { nextInstance, legacyToRRule } from "./recurrence";
 import { todayStr, localStamp, dateOf, timeOf, combineDT } from "./format";
 import { t, setLocale } from "./i18n";
@@ -119,6 +119,12 @@ export default class BeautyTasksPlugin extends Plugin {
     this.addChild(this.index);
     this.templates = new TaskIndex(this.app, () => this.settings, TEMPLATE_SCOPE);
     this.addChild(this.templates);
+    // Referenz-Integrität bei JEDEM Umbenennen (nativ ODER über das Plugin) selbst sicherstellen –
+    // unabhängig von Obsidians „interne Links aktualisieren"-Einstellung (die Klartext-Kriterien in
+    // Filtern ohnehin nie anfasst). Deckt Projekt/Bereich/Filter/Aufgabe ab.
+    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => {
+      void this.onNoteRenamed(file, oldPath).catch((error) => console.error("BeautyTasks: update renamed links failed", error));
+    }));
     this.wireScanCaches();
     // KEIN globales Abo hier: MainView und NavView abonnieren den Index selbst (onOpen) und
     // zeichnen sich bei jeder Meldung neu. Ein zusätzliches renderAll() hier hieße, dass jede
@@ -204,10 +210,7 @@ export default class BeautyTasksPlugin extends Plugin {
       this.lastMain = leaf.view;
       this.renderNav();   // Markierung folgt dem Tab im Vordergrund
     }));
-    // Referenz-Integrität bei JEDEM Umbenennen (nativ ODER über das Plugin) selbst sicherstellen –
-    // unabhängig von Obsidians „interne Links aktualisieren"-Einstellung (die Klartext-Kriterien in
-    // Filtern ohnehin nie anfasst). Deckt Projekt/Bereich/Filter/Aufgabe ab.
-    this.registerEvent(this.app.vault.on("rename", (file, oldPath) => void this.onNoteRenamed(file, oldPath)));
+
 
     this.addCommand({ id: "open", name: t("ribbon_open"), callback: () => void this.openBeautyTasks() });
     for (const id of VIEW_IDS) {
@@ -308,8 +311,9 @@ export default class BeautyTasksPlugin extends Plugin {
     this.registerEvent(vault.on("delete", (f) => noteScanGone(f.path)));
     // Umbenennen: unter dem alten Pfad ist sie weg, unter dem neuen (mit neuem Namen!) da.
     this.registerEvent(vault.on("rename", (f, old) => {
+      if (!(f instanceof TFile)) return;
       noteScanGone(old);
-      if (f instanceof TFile) noteScanChanged(this.app, f);
+      noteScanChanged(this.app, f);
     }));
   }
 
@@ -1351,78 +1355,89 @@ export default class BeautyTasksPlugin extends Plugin {
   // ── Referenz-Integrität beim Umbenennen (nativ ODER Plugin, setting-unabhängig) ──
   /** Reagiert auf jedes Umbenennen einer verwalteten Notiz und zieht ihre Referenzen nach. */
   private async onNoteRenamed(file: TAbstractFile, oldPath: string): Promise<void> {
-    const moves = new Map<string, { file: TFile; type: string }>();
-    const add = (entry: TAbstractFile, previousPath: string): void => {
-      if (!(entry instanceof TFile) || entry.extension !== "md") return;
-      const type: unknown = this.app.metadataCache.getFileCache(entry)?.frontmatter?.[fieldKey("type")];
-      if (type === "project" || type === "area" || type === "filter" || type === "task" || type === "template") {
-        moves.set(previousPath, { file: entry, type });
-      }
-    };
-    if (file instanceof TFolder) Vault.recurseChildren(file, (child) =>
-      add(child, oldPath + child.path.slice(file.path.length)));
-    else add(file, oldPath);
-    if (!moves.size) return;
+    // Obsidian emits each child note's rename after the folder's rename event. At the
+    // folder event, child paths and metadata still describe the old location.
+    if (!(file instanceof TFile) || file.extension !== "md") return;
+    const cachedType: unknown = this.app.metadataCache.getFileCache(file)?.frontmatter?.[fieldKey("type")];
+    // During a folder move the file event can arrive before the cache has copied the old entry.
+    const previousProject = cachedType === undefined ? projectItem(this.app, oldPath) : undefined;
+    const type = cachedType ?? previousProject?.type
+      ?? (this.index.hasProject(oldPath) ? "project" : undefined)
+      ?? (this.index.get(oldPath) ? "task" : undefined)
+      ?? (this.templates.get(oldPath) ? "template" : undefined)
+      ?? (listFilters(this.app).some((filter) => filter.path === oldPath) ? "filter" : undefined);
+    if (cachedType === undefined && (type === "project" || type === "area")) rememberCreatedProject(file, type);
+    if (type !== "project" && type !== "area" && type !== "filter" && type !== "task" && type !== "template") return;
+    const nextPath = file.path;
+    if (oldPath === nextPath) return;
+    const kind = type === "project" || type === "area" ? "project" : type === "filter" ? "filter" : null;
+    const field = kind === "project" ? "project" : "parent";
+    const oldBase = baseName(oldPath).toLowerCase();
 
-    const tasks = [...this.index.all(), ...this.templates.all()];
-    const projects = new Map<string, string>();
-    const legacyProjects = new Map<string, string>();
-    const { active, archived } = listManaged(this.app);
-    const previousProjects = new Set([...active, ...archived].map((p) => p.path));
-    for (const [old, entry] of moves) {
-      if (entry.type !== "project" && entry.type !== "area") continue;
-      previousProjects.delete(entry.file.path);
-      previousProjects.add(old);
+    // Capture references and TFile handles before the index handles the rename. Child files
+    // can change paths while frontmatter writes are queued, but their handles follow the move.
+    const refs = (kind === "filter" ? [] : [...this.index.all(), ...this.templates.all()])
+      .flatMap((task) => {
+        const note = task.path === oldPath ? file : this.app.vault.getAbstractFileByPath(task.path);
+        if (!(note instanceof TFile)) return [];
+        const cached: unknown = this.app.metadataCache.getFileCache(note)?.frontmatter?.[field];
+        const target = projectLinkTarget(cached);
+        const explicit = target === oldPath || (!!target?.includes("/") && target + ".md" === oldPath);
+        return task[field] === oldPath || explicit ? [{ note, cached }] : [];
+      });
+
+    let save = false;
+    if (kind) {
+      this.remapNavOrder(oldPath, nextPath);
+      const start = this.settings.startPage;
+      if (start && start !== "last" && samePage(start, { kind, key: oldPath })) {
+        this.settings.startPage = { kind, key: nextPath };
+        save = true;
+      }
+      for (const v of this.mainViews()) if (samePage(v.page, { kind, key: oldPath })) v.openPage({ kind, key: nextPath });
     }
-    for (const [old, { file: next, type }] of moves) {
-      if (old === next.path || type === "task" || type === "template") continue;
-      this.remapNavOrder(old, next.path);
-      const kind: PageRef["kind"] = type === "filter" ? "filter" : "project";
-      for (const v of this.mainViews()) if (samePage(v.page, { kind, key: old })) v.openPage({ kind, key: next.path });
-      if (kind === "project") {
-        projects.set(old, next.path);
-        const base = baseName(old).toLowerCase();
-        if ([...previousProjects].filter((path) => baseName(path).toLowerCase() === base).length === 1) {
-          legacyProjects.set(base, next.path);
+
+    for (const { note, cached } of refs) {
+      await this.app.fileManager.processFrontMatter(note, (fm: Record<string, unknown>) => {
+        const raw = fm[field];
+        if (typeof raw !== "string") return;
+        const target = projectLinkTarget(raw);
+        if (!target || target === nextPath) return;
+        const legacy = !target.includes("/") && baseName(target).toLowerCase() === oldBase;
+        if (raw === cached || legacy || target === oldPath || target + ".md" === oldPath) {
+          fm[field] = raw.replace(target, nextPath);
         }
-      }
-    }
-
-    // Snapshot the index before the vault listener drops old paths. Match the live property
-    // again when writing, since Obsidian or another edit can have already updated the link.
-    for (const task of tasks) {
-      const projectMove = task.project ? projects.get(task.project) : undefined;
-      const parentMove = task.parent ? moves.get(task.parent)?.file.path : undefined;
-      if (!projectMove && !parentMove) continue;
-      const current = moves.get(task.path)?.file ?? this.app.vault.getAbstractFileByPath(task.path);
-      if (!(current instanceof TFile)) continue;
-      await this.app.fileManager.processFrontMatter(current, (fm: Record<string, unknown>) => {
-        const update = (key: "project" | "parent", from: string | null, to: string | undefined): void => {
-          const oldTarget = projectLinkTarget(fm[key]);
-          if (!from || !to || !oldTarget) return;
-          const oldPathWithoutExtension = from.replace(/\.md$/i, "");
-          if (oldTarget !== from && oldTarget !== oldPathWithoutExtension
-              && (oldTarget.includes("/") || baseName(oldTarget).toLowerCase() !== baseName(from).toLowerCase())) return;
-          if (oldTarget === to) return;
-          fm[key] = (fm[key] as string).replace("[[" + oldTarget, "[[" + to);
-        };
-        update("project", task.project, projectMove);
-        update("parent", task.parent, parentMove);
       });
     }
-    if (projects.size) {
-      const remap = (key: string): string => projects.get(key) ?? legacyProjects.get(key.toLowerCase()) ?? key;
+
+    if (kind === "project") {
+      const items = allProjItems(this.app);
+      const unique = !items.some((p) => p.path !== nextPath && baseName(p.path).toLowerCase() === oldBase);
+      const shouldMove = (key: string): boolean => key === oldPath || (unique && key.toLowerCase() === oldBase);
+      const hasReference = (c: FilterCriteria): boolean => [...c.projects, ...c.projectsNot].some(shouldMove);
+      const remap = (keys: unknown[]): string[] => [...new Set(keys.map(String).map((key) => shouldMove(key) ? nextPath : key))];
       const update = (fm: Record<string, unknown>): void => {
         for (const key of ["projects", "projects_not"]) {
-          if (Array.isArray(fm[key])) fm[key] = [...new Set((fm[key] as unknown[]).map(String).map(remap))];
+          if (Array.isArray(fm[key])) fm[key] = remap(fm[key] as unknown[]);
         }
       };
-      for (const filter of listFilters(this.app)) {
-        if (![...filter.criteria.projects, ...filter.criteria.projectsNot].some((key) => remap(key) !== key)) continue;
-        const target = moves.get(filter.path)?.file ?? this.app.vault.getAbstractFileByPath(filter.path);
+      for (const filter of listFilters(this.app).filter((f) => hasReference(f.criteria))) {
+        const target = this.app.vault.getAbstractFileByPath(filter.path);
         if (target instanceof TFile) await this.app.fileManager.processFrontMatter(target, update);
       }
+      for (const item of items.filter((item) => hasReference(readNoteCriteria(this.app, item.path)))) {
+        const target = this.app.vault.getAbstractFileByPath(item.path);
+        if (!(target instanceof TFile)) continue;
+        await this.app.fileManager.processFrontMatter(target, (fm: Record<string, unknown>) => {
+          const c = readPageCriteria(fm);
+          writePageCriteria(fm, { ...c, projects: remap(c.projects), projectsNot: remap(c.projectsNot) });
+        });
+      }
+      for (const fm of Object.values(this.settings.pageFilters ?? {})) {
+        if (hasReference(readCriteria(fm))) { update(fm); save = true; }
+      }
     }
+    if (save) await this.saveSettings();
     this.renderAll();
   }
   /** navOrder-Schlüssel (Pfad) von alt → neu umhängen (project/area/filter). */
@@ -2352,8 +2367,8 @@ export default class BeautyTasksPlugin extends Plugin {
       const next = nextInstance(task, todayStr());
       if (next && (next.due || next.scheduled)) {
         await createTaskNote(this.app, this.settings, {
-          customProperties: task.properties,
           title: task.title,
+          customProperties: task.properties,
           titleInFrontmatter: task.titleInFm,   // nächste Instanz wie die Vorlage
           priority: task.priority,
           project: task.project,
@@ -2452,8 +2467,8 @@ export default class BeautyTasksPlugin extends Plugin {
       // bleibt bewusst datumsgetreu, s. beautytasks-templates-plan „Kontext").
       const d = opts.dates?.get(kid.path);
       const copy = await createTaskNote(this.app, this.settings, {
-        customProperties: kid.properties,
         title: kid.title,
+        customProperties: kid.properties,
         titleInFrontmatter: kid.titleInFm,
         description: kid.description,
         status: firstOpenStatus(),

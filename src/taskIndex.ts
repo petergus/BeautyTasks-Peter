@@ -1,11 +1,11 @@
-import { App, Component, TFile, TFolder, Vault } from "obsidian";
+import { App, Component, TFile } from "obsidian";
 import { Task, Priority, BeautyTasksSettings } from "./types";
 import { archivedProjectPaths, isInboxName, isProjectType, resolveProjectPath, projectLinkTarget, projectLabel, uniqueProjectBasename, allProjItems, baseName, isUnderFolder, folderPrefix, isUnderPrefix } from "./taskService";
 import { isKnownStatus, isOpen, isDone, isTrashed, firstOpenStatus } from "./statuses";
 import { titleKey, fmTitle, firstH1, resolveTitle } from "./taskTitle";
 import { customTaskProperties } from "./taskProperties";
 import { fieldKey, labelKey } from "./fieldNames";
-import { clearScanCaches, noteScanChanged, noteScanGone } from "./scanCache";
+import { clearScanCaches } from "./scanCache";
 import { orderChain, severReferences, agendaDate, isOverdueTask, isTodayTask, isUpcomingTask } from "./filterEngine";   // umgekehrt nur `import type` – kein Laufzeit-Zyklus
 
 const PRIO = new Set<string>(["highest", "high", "medium", "normal", "low", "lowest"]);
@@ -138,6 +138,8 @@ export class TaskIndex extends Component {
     return this.archivedSet;
   }
 
+  hasProject(path: string): boolean { return this.projectPaths.has(path); }
+
   refreshProjects(): void {
     this.projectPaths = new Set(allProjItems(this.app).map((item) => item.path));
     for (const [path, task] of this.byPath) {
@@ -204,10 +206,7 @@ export class TaskIndex extends Component {
     const { metadataCache: mc, vault } = this.app;
     this.registerEvent(mc.on("changed", (f) => {
       const type: unknown = mc.getFileCache(f)?.frontmatter?.[fieldKey("type")];
-      if (this.projectPaths.has(f.path) || isProjectType(type)) {
-        noteScanChanged(this.app, f);
-        this.refreshProjects();
-      }
+      if (this.projectPaths.has(f.path) || isProjectType(type)) this.refreshProjects();
       this.upsert(f);
     }));
     // Sicherheitsnetz gegen einen kalten Metadaten-Cache: `onLayoutReady` sagt NICHTS darüber, ob
@@ -238,25 +237,14 @@ export class TaskIndex extends Component {
       // unabhängig davon, wann der Metadaten-Cache nachzieht.
       const severed = severReferences([...this.byPath.values()], f.path);
       for (const t of severed) this.byPath.set(t.path, t);
-      if (wasProject) { noteScanGone(f.path); this.refreshProjects(); }
+      if (wasProject) this.refreshProjects();
       else if (severed.length) this.notify();
     }));
     this.registerEvent(vault.on("rename", (f, old) => {
+      if (!(f instanceof TFile)) return;
       this.remove(old, false);
-      if (f instanceof TFile) {
-        this.upsert(f, false);
-        if (this.projectPaths.has(old) || isProjectType(mc.getFileCache(f)?.frontmatter?.[fieldKey("type")])) {
-          noteScanGone(old);
-          noteScanChanged(this.app, f);
-          this.refreshProjects();
-        }
-      } else if (f instanceof TFolder) {
-        Vault.recurseChildren(f, (child) => {
-          if (!(child instanceof TFile)) return;
-          this.remove(old + child.path.slice(f.path.length), false);
-          this.upsert(child, false);
-        });
-        noteScanGone(old);
+      this.upsert(f, false);
+      if (this.projectPaths.has(old) || isProjectType(mc.getFileCache(f)?.frontmatter?.[fieldKey("type")])) {
         this.refreshProjects();
       }
       this.notify();

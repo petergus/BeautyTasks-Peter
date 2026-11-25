@@ -81,8 +81,7 @@ export class ScanCache<T extends { path: string }> implements Invalidatable {
  *
  *  – `TaskIndex.build()` – im Plugin das Signal „von vorn": Feldnamen-Wechsel (dann heißt das
  *    `type`-Feld plötzlich anders), Migrationen, Import, kalter Metadaten-Cache beim Start;
- *  – eine neu angelegte Notiz: Beim `create` ist ihr Frontmatter noch nicht geparst, der Typ
- *    also noch nicht lesbar (derselbe Grund, aus dem TaskIndex dort einen Timer stellt).
+ * Neue Notizen werden gezielt verworfen, wenn ihr Metadaten-Typ bekannt ist.
  *
  * Verwerfen kostet nichts – gerechnet wird erst beim nächsten Fragen.
  */

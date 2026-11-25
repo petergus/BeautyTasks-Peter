@@ -242,7 +242,7 @@ export function resolveTaskDestination(
   const assigned = isInboxLink(project) ? null : project;
   const projectPath = assigned ? resolveProjectReference(app, assigned, "") : null;
   if (assigned && !projectPath) throw new Error(t("err_task_project_unresolved", assigned));
-  if (projectPath && /[\[\]|#]/.test(projectPath)) {
+  if (projectPath && /[[\]|#]/.test(projectPath)) {
     throw new Error(t("err_task_project_unresolved", projectPath));
   }
   let folder = taskFolderPath(target?.folder ?? settings.itemsFolder, true);
@@ -457,6 +457,10 @@ export function resolveProjectReference(app: App, value: string, sourcePath: str
     const native = app.metadataCache.getFirstLinkpathDest(value, sourcePath);
     return native && catalog.paths.has(native.path) ? native.path : candidates[0].path;
   }
+  if (!value.startsWith("./") && !value.startsWith("../")) {
+    const suffix = "/" + projectPathKey(value);
+    if ((catalog.basenames.get(basenameKey(value)) ?? []).filter((p) => p.path.endsWith(suffix)).length > 1) return null;
+  }
   const native = app.metadataCache.getFirstLinkpathDest(value, sourcePath);
   return native && catalog.paths.has(native.path) ? native.path : null;
 }
@@ -603,7 +607,7 @@ export function knownProjectNames(app: App): Record<string, string> {
   const catalog = projectCatalog(app);
   const names = new Map(items.map((p) => [p.name.toLowerCase(), p]));
   return Object.fromEntries(items.flatMap((p) => {
-    const entries = [[p.path, p.path]];
+    const entries: [string, string][] = [[p.path, p.path]];
     if (catalog.nameCounts.get(p.name.toLowerCase()) === 1) entries.push([p.name, p.path]);
     const base = uniqueProjectBasename(app, p.path);
     if (base && !names.has(base.toLowerCase())) entries.push([base, p.path]);
