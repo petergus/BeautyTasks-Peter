@@ -155,6 +155,10 @@ export class BeautyTasksSettingTab extends PluginSettingTab {
     containerEl.empty();
     const p = this.plugin;
 
+    new Setting(containerEl)
+      .setName("BeautyTasks " + p.manifest.version)
+      .setDesc(t("set_fork_build"));
+
     // Struktur (Obsidian-Konvention, kurze Überschriften in logischer Reihenfolge):
     // Allgemein · Darstellung · Textgröße · Aufgabenaktionen · Status · Ordner · Import & Export · Google Kalender.
 
