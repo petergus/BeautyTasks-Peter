@@ -29,6 +29,9 @@ export interface RowPlanInput {
   /** Steht dieser Tab schon auf einer Projekt-/Eingang-Seite? Dann kein @Projekt-Verweis. */
   onProjectPage?: boolean;
   showDescription?: boolean;       // Einstellung „Beschreibung in Listen"
+  hasNoteBody?: boolean;
+  noteSnippet?: string;
+  showNoteSnippet?: boolean;
   /** Datum, das die Sektion/Spalte schon in ihrer Überschrift trägt. */
   impliedDate?: string;
   deadlineImplied?: boolean;
@@ -46,6 +49,8 @@ export interface RowPlan {
   depth: number;
   title: string;
   description: string | null;
+  descriptionFromBody: boolean;
+  hasNoteBody: boolean;
   parentLink: { title: string } | null;
   due: DatePlan | null;
   deadline: DatePlan | null;
@@ -74,7 +79,10 @@ export function rowPlan(i: RowPlanInput): RowPlan {
   if (isDone(t.status)) classes.push("is-done");
   if (trash) classes.push("is-cancelled");
 
-  const desc = i.showDescription ? descriptionPreview(t.description) : "";
+  const fmDesc = i.showDescription ? descriptionPreview(t.description) : "";
+  const bodyDesc = !fmDesc && i.showDescription && i.showNoteSnippet && i.noteSnippet
+    ? descriptionPreview(i.noteSnippet) : "";
+  const desc = fmDesc || bodyDesc;
 
   // Fälligkeit: Trägt die Sektions-/Spaltenüberschrift GENAU DIESES Datum, ist der Chip
   // redundant – ohne Uhrzeit fällt er ganz weg, mit Uhrzeit bleibt nur die Uhrzeit. Der
@@ -122,6 +130,8 @@ export function rowPlan(i: RowPlanInput): RowPlan {
     depth,
     title: t.title,
     description: desc || null,
+    descriptionFromBody: !fmDesc && !!bodyDesc,
+    hasNoteBody: !!i.hasNoteBody,
     // Der Verweis auf die Hauptaufgabe steht nur an Zeilen, die auf oberster Ebene stehen –
     // verschachtelt sieht man die Zugehörigkeit ja.
     parentLink: depth === 0 && t.parent && i.parentTitle !== undefined ? { title: i.parentTitle } : null,

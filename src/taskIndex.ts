@@ -2,6 +2,7 @@ import { App, Component, TFile } from "obsidian";
 import { Task, Priority, BeautyTasksSettings } from "./types";
 import { archivedProjectPaths, isInboxName, isProjectType, resolveProjectPath, projectLinkTarget, projectLabel, uniqueProjectBasename, allProjItems, baseName, isUnderFolder, folderPrefix, isUnderPrefix } from "./taskService";
 import { isKnownStatus, isOpen, isDone, isTrashed, firstOpenStatus } from "./statuses";
+import { extractNoteBody, noteBodySnippet } from "./detailLog";
 import { titleKey, fmTitle, firstH1, resolveTitle } from "./taskTitle";
 import { customTaskProperties } from "./taskProperties";
 import { fieldKey, labelKey } from "./fieldNames";
@@ -46,6 +47,8 @@ export class TaskIndex extends Component {
   private byPath = new Map<string, Task>();
   private byId = new Map<string, string>();        // id -> path (überlebt Umbenennen, für Sync)
   private commentCounts = new Map<string, number>(); // path -> Anzahl [!log]-Einträge (Kommentare/Anhänge)
+  private noteBodies = new Set<string>();
+  private noteSnippets = new Map<string, string>();
   private subs = new Set<() => void>();
   private timer: number | null = null;
   private archivedDirty = true;                 // neu berechnen, sobald sich etwas geändert hat
@@ -176,6 +179,9 @@ export class TaskIndex extends Component {
   build(): void {
     this.byPath.clear();
     this.byId.clear();
+    this.commentCounts.clear();
+    this.noteBodies.clear();
+    this.noteSnippets.clear();
     this.invalidate();
     // Ein ordner-gebundener Index (Vorlagen) filtert VORHER: Sein Ordner hält eine Handvoll
     // Notizen, der Vault Zehntausende. Ohne den Filter liefe für jede fremde Datei ein `upsert`,
@@ -277,6 +283,8 @@ export class TaskIndex extends Component {
   private remove(path: string, notify = true): void {
     const t = this.byPath.get(path);
     this.commentCounts.delete(path);
+    this.noteBodies.delete(path);
+    this.noteSnippets.delete(path);
     if (!t) return;
     this.byPath.delete(path);
     if (this.byId.get(t.id) === path) this.byId.delete(t.id);
@@ -286,10 +294,11 @@ export class TaskIndex extends Component {
 
   /** Anzahl der [!log]-Einträge (Kommentare/Anhänge) einer Aufgabe – für das Chip. */
   commentsOf(path: string): number { return this.commentCounts.get(path) ?? 0; }
+  hasNoteBody(path: string): boolean { return this.noteBodies.has(path); }
+  noteSnippetOf(path: string): string { return this.noteSnippets.get(path) ?? ""; }
 
-  /** Body EINMAL lesen: Kommentar-Anzahl ableiten (cachedRead ist gecacht). Die Beschreibung
-   *  lebt im Frontmatter (`description`) und kommt aus parse() – hier wird sie nicht mehr gelesen.
-   *  Gibt zurück, ob sich die Zahl geändert hat. `notify = false` unterdrückt die Meldung. */
+  /** Body EINMAL lesen: Kommentar-Anzahl und Notizinhalt ableiten (cachedRead ist gecacht).
+   *  Gibt zurück, ob sich etwas geändert hat. `notify = false` unterdrückt die Meldung. */
   private async readBodyMeta(f: TFile, notify = true): Promise<boolean> {
     let content: string;
     try { content = await this.app.vault.cachedRead(f); }
@@ -297,7 +306,17 @@ export class TaskIndex extends Component {
     const n = (content.match(/^>\s*\[!log\]/gim) ?? []).length;
     const prevN = this.commentCounts.get(f.path) ?? 0;
     if (n) this.commentCounts.set(f.path, n); else this.commentCounts.delete(f.path);
-    const changed = n !== prevN;
+
+    const task = this.byPath.get(f.path);
+    const body = extractNoteBody(content, task ? { titleInFm: task.titleInFm, title: task.title } : undefined);
+    const hasBody = body.length > 0;
+    const snippet = hasBody ? noteBodySnippet(body) : "";
+    const prevHasBody = this.noteBodies.has(f.path);
+    const prevSnippet = this.noteSnippets.get(f.path) ?? "";
+    if (hasBody) this.noteBodies.add(f.path); else this.noteBodies.delete(f.path);
+    if (snippet) this.noteSnippets.set(f.path, snippet); else this.noteSnippets.delete(f.path);
+
+    const changed = n !== prevN || hasBody !== prevHasBody || snippet !== prevSnippet;
     if (changed && notify) this.notify();
     return changed;
   }

@@ -1,11 +1,11 @@
-import { Modal, TFile, Notice, setIcon, Platform, HoverPopover } from "obsidian";
+import { Modal, TFile, Notice, setIcon, Platform, HoverPopover, Component, MarkdownRenderer } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { Task, TaskStatus } from "./types";
 import { createTaskNote, moveTaskNoteToProject, listProjectsAndAreas, projectLabel, projectWikiLink, knownProjectNames, createProjectNote, todayIso, ensureCanonicalFm, isInboxLink, copyTaskLink, setTaskTitle, TaskFields, EditScope } from "./taskService";
 import { formatDateTime, combineDT } from "./format";
 import { openPopover, popRow } from "./popover";
 import { applyQuickEntry, emptyQuickEntryState, escapeTriggers, extractLiteralTokens, QuickEntryState } from "./quickEntry";
-import { readLog } from "./detailLog";
+import { extractNoteBody, nowLogTs, parseDetailLog, splitContent } from "./detailLog";
 import { DetailLogView } from "./detailLogView";
 import { SubtaskList } from "./subtaskList";
 import { ConfirmModal } from "./confirmModal";
@@ -41,6 +41,10 @@ export class TaskModal extends Modal {
   private log!: DetailLogView;         // Kommentar-Log (gemeinsame Komponente)
   private subs!: SubtaskList;          // Unteraufgaben-Sektion (über dem Kommentar-Log)
   private subsWrap!: HTMLElement;
+  private noteWrap!: HTMLElement;
+  private noteComp: Component | null = null;
+  private noteBody = "";
+  private noteCollapsed = false;
   private duePinned = false;          // true sobald Datum manuell gesetzt -> NL überschreibt nicht mehr
   private cleanTitle = "";            // Titel ohne erkannte Datum-/Label-Token
   private nl: QuickEntryState = emptyQuickEntryState();  // aus dem Titel Erkanntes (trennt es von Manuellem)
@@ -145,6 +149,7 @@ export class TaskModal extends Modal {
     // „Kommentare/Anhänge" (siehe die Zeilen-Indikatoren in heuteView) – sie darf nicht zugleich
     // der einzige Weg zu den Unteraufgaben sein.
     this.subsWrap = contentEl.createDiv({ cls: "bt-st" });
+    this.noteWrap = contentEl.createDiv({ cls: "bt-note-sec bt-hidden" });
     // Detailbereich = Kommentare + Notiz-Link. Das ist es, was der Details-Chip schaltet.
     this.detailsWrap = contentEl.createDiv({ cls: "bt-details" });
 
@@ -178,16 +183,20 @@ export class TaskModal extends Modal {
     this.subs.mount(this.subsWrap);
     this.log.mount(this.logWrap);
     this.syncDetails();
-    // Bestehende Aufgabe: Log aus dem Notiz-Body laden, bei Inhalt direkt aufgeklappt.
-    // (Die Beschreibung kommt bereits aus dem Frontmatter über this.f.description.)
+    // Bestehende Aufgabe: Log + Notizinhalt aus dem Notiz-Body laden.
     if (this.existing) {
-      const file = this.app.vault.getAbstractFileByPath(this.existing.path);
+      const existingTask = this.existing;
+      const file = this.app.vault.getAbstractFileByPath(existingTask.path);
       if (file instanceof TFile) {
-        void readLog(this.app, file).then((entries) => {
+        void this.app.vault.cachedRead(file).then((content) => {
+          if (!this.noteWrap.isConnected) return;
+          const entries = parseDetailLog(splitContent(content).log, nowLogTs(new Date(file.stat.mtime)));
           this.log.setEntries(entries);
           if (entries.length) this.logWrap.removeClass("bt-hidden");
           this.log.render();
           this.syncDetails();
+          this.noteBody = extractNoteBody(content, { titleInFm: existingTask.titleInFm, title: existingTask.title });
+          this.renderNotePreview();
         });
       }
     }
@@ -228,6 +237,8 @@ export class TaskModal extends Modal {
       void this.persist().catch((error) => console.error("BeautyTasks: save task failed", error));
     }
     this.subs?.unload();
+    this.noteComp?.unload();
+    this.noteComp = null;
     this.log?.unload();
     // Erst wenn das LETZTE Aufgaben-Modal weg ist – sonst verlöre ein noch offenes
     // Elternmodal die Klasse und seine Seitenvorschau erschiene wieder hinter dem Modal.
@@ -286,6 +297,77 @@ export class TaskModal extends Modal {
     const open = (): void => { void this.app.workspace.getLeaf("tab").openFile(file); this.close(); };
     btn.onclick = open;
     btn.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } };
+  }
+
+  private renderNotePreview(): void {
+    this.noteComp?.unload();
+    this.noteComp = null;
+    this.noteWrap.empty();
+    const task = this.existing;
+    if (!this.noteBody || !task) {
+      this.noteWrap.addClass("bt-hidden");
+      return;
+    }
+    const file = this.app.vault.getAbstractFileByPath(task.path);
+    if (!(file instanceof TFile)) {
+      this.noteWrap.addClass("bt-hidden");
+      return;
+    }
+    this.noteWrap.removeClass("bt-hidden");
+
+    const head = this.noteWrap.createDiv({ cls: "bt-sec-head" });
+    const toggle = head.createEl("button", {
+      cls: "bt-sec-toggle",
+      attr: { "aria-expanded": String(!this.noteCollapsed) },
+    });
+    setIcon(toggle.createSpan({ cls: "bt-sec-caret" }), this.noteCollapsed ? "chevron-right" : "chevron-down");
+    toggle.createSpan({ cls: "bt-sec-title", text: t("note_content") });
+    toggle.onclick = () => { this.noteCollapsed = !this.noteCollapsed; this.renderNotePreview(); };
+
+    const acts = head.createDiv({ cls: "bt-note-head-acts" });
+    const splitBtn = acts.createSpan({ cls: "bt-sec-act", attr: { role: "button", tabindex: "0" } });
+    setIcon(splitBtn.createSpan({ cls: "bt-notes-edit-ic" }), "panel-right");
+    splitBtn.createSpan({ cls: "bt-notes-edit-lbl", text: t("menu_open_note_split") });
+    const openSplit = (): void => {
+      void this.plugin.openTaskInNoteSplit(task.path, { focus: true });
+      this.close();
+    };
+    splitBtn.onclick = openSplit;
+    splitBtn.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openSplit(); } };
+
+    const editBtn = acts.createSpan({ cls: "bt-sec-act bt-notes-edit", attr: { role: "button", tabindex: "0" } });
+    setIcon(editBtn.createSpan({ cls: "bt-notes-edit-ic" }), "file-text");
+    editBtn.createSpan({ cls: "bt-notes-edit-lbl", text: t("notes_edit") });
+    editBtn.addEventListener("mouseenter", (e) => {
+      this.app.workspace.trigger("hover-link", {
+        event: e, source: "beautytasks", hoverParent: this, targetEl: editBtn, linktext: file.path, sourcePath: file.path,
+      });
+    });
+    const openTab = (): void => { void this.app.workspace.getLeaf("tab").openFile(file); this.close(); };
+    editBtn.onclick = openTab;
+    editBtn.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openTab(); } };
+
+    if (this.noteCollapsed) return;
+
+    const preview = this.noteWrap.createDiv({ cls: "bt-note-preview markdown-rendered" });
+    this.noteComp = new Component();
+    this.noteComp.load();
+    void Promise.resolve(MarkdownRenderer.render(this.app, this.noteBody, preview, task.path, this.noteComp))
+      .catch((e) => console.error("BeautyTasks: note preview render failed", e));
+    preview.addEventListener("click", (e) => {
+      if (!(e.target instanceof HTMLElement)) return;
+      const link = e.target.closest("a");
+      if (!link) return;
+      if (link.hasClass("internal-link")) {
+        const href = link.getAttribute("data-href") || link.getAttribute("href");
+        if (href) { e.preventDefault(); void this.app.workspace.openLinkText(href, task.path, true); this.close(); }
+        return;
+      }
+      const href = link.getAttribute("href");
+      if (!href || href.startsWith("#")) return;
+      e.preventDefault();
+      window.open(href);
+    });
   }
 
   /** Natural-Language: Datum, #Labels und @Projekt aus dem Titel erkennen und übernehmen.

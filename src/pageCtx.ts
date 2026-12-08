@@ -1,4 +1,4 @@
-import type { Component } from "obsidian";
+import type { Component, HoverParent, WorkspaceLeaf } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import type { Task } from "./types";
 import type { ViewOptions, PageLayout, FilterCriteria, FacetId } from "./filterEngine";
@@ -96,6 +96,8 @@ export function facetsFor(page: PageRef): FacetId[] {
  */
 export interface PageCtx {
   readonly plugin: BeautyTasksPlugin;
+  readonly leaf: WorkspaceLeaf;
+  readonly hoverParent: HoverParent;
   /** Stabile Kennung DIESES Tabs. Gehört in jeden Schlüssel für transienten Zustand
    *  (Scrollposition, aufgeklappte Badges, Kalender-Anker) – sonst teilen sich zwei Tabs
    *  derselben Seite einen Eintrag und ziehen sich gegenseitig an die falsche Stelle. */

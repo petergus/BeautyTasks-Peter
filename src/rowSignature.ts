@@ -29,6 +29,10 @@ export interface SigLookup {
   children(path: string): Task[];
   /** Ist die Aufgabe aufgeklappt? Der Klick aufs Badge ändert NUR das, keine Daten. */
   expanded(path: string): boolean;
+  /** Hat die Notiz eigenen Body-Inhalt (außer Titel und Logbuch)? */
+  hasNoteBody?(path: string): boolean;
+  /** Erste Textzeile des Notiz-Bodys für die Fallback-Vorschau. */
+  noteSnippet?(path: string): string;
 }
 
 /**
@@ -54,6 +58,8 @@ export function rowSig(t: Task, look: SigLookup): string {
     // einzige sichtbare Unterschied, wenn sich sonst nichts an der Aufgabe ändert.
     t.completed ?? "", t.cancelled ?? "",
     look.comments(t.path),
+    look.hasNoteBody?.(t.path) ? "1" : "0",
+    look.noteSnippet?.(t.path) ?? "",
     // Mit Trennzeichen verbunden statt stumpf aneinandergehängt: Sonst ergäben Titel "ab"
     // mit Beschreibung "c" und Titel "a" mit Beschreibung "bc" dieselbe Signatur.
   ].join(SEP);

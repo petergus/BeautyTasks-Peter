@@ -202,3 +202,32 @@ describe("Papierkorb", () => {
     expect(p.subs).toBeNull();
   });
 });
+
+describe("Notizinhalt-Indikator und Snippet-Fallback", () => {
+  it("propagates hasNoteBody flag", () => {
+    expect(plan(aufgabe()).hasNoteBody).toBe(false);
+    expect(plan(aufgabe(), { hasNoteBody: true }).hasNoteBody).toBe(true);
+  });
+
+  it("falls back to noteSnippet only when description is empty and both toggles are enabled", () => {
+    const noDesc = aufgabe({ description: "" });
+    expect(plan(noDesc, { showDescription: true, showNoteSnippet: true, noteSnippet: "Body line" })).toMatchObject({
+      description: "Body line",
+      descriptionFromBody: true,
+    });
+    expect(plan(noDesc, { showDescription: true, showNoteSnippet: false, noteSnippet: "Body line" })).toMatchObject({
+      description: null,
+      descriptionFromBody: false,
+    });
+    expect(plan(noDesc, { showDescription: false, showNoteSnippet: true, noteSnippet: "Body line" })).toMatchObject({
+      description: null,
+      descriptionFromBody: false,
+    });
+
+    const withDesc = aufgabe({ description: "FM desc" });
+    expect(plan(withDesc, { showDescription: true, showNoteSnippet: true, noteSnippet: "Body line" })).toMatchObject({
+      description: "FM desc",
+      descriptionFromBody: false,
+    });
+  });
+});

@@ -194,3 +194,90 @@ export async function ensureNoteLinkLog(app: App, file: TFile, label: string): P
   await writeLog(app, file, entries);
   return true;
 }
+
+/** Extracts user-authored note body content, stripping leading YAML frontmatter,
+ *  the BeautyTasks detail log region, and (when matching) the leading H1 task title. */
+export function extractNoteBody(content: string, opts?: { titleInFm?: boolean; title?: string }): string {
+  const normalized = String(content || "").replace(/\r\n/g, "\n");
+  const withoutFm = normalized.replace(/^---\n[\s\S]*?\n---(?:\n|$)/, "");
+  const rawLines = withoutFm.split("\n");
+
+  const kept: string[] = [];
+  let inLog = false;
+  let inCallout = false;
+  let pendingBlank: string[] = [];
+
+  for (const line of rawLines) {
+    if (isLogHead(line)) {
+      inLog = true;
+      inCallout = false;
+      pendingBlank = [];
+      continue;
+    }
+    if (/^>\s*\[!log\]/i.test(line)) {
+      inLog = true;
+      inCallout = true;
+      pendingBlank = [];
+      continue;
+    }
+    if (inCallout) {
+      if (/^>/.test(line)) continue;
+      inCallout = false;
+    }
+    if (inLog) {
+      if (line.trim() === "") {
+        if (pendingBlank.length === 0) pendingBlank.push("");
+        continue;
+      }
+      // Non-blank, non-log line after log region: user content resumes.
+      inLog = false;
+      if (kept.length > 0 && pendingBlank.length > 0 && kept[kept.length - 1].trim() !== "") {
+        kept.push("");
+      }
+      pendingBlank = [];
+      kept.push(line);
+      continue;
+    }
+    kept.push(line);
+  }
+
+  const h1Idx = findH1LineInBody(kept.join("\n"));
+  if (h1Idx !== null) {
+    const m = kept[h1Idx].match(/^#\s+(.*)$/);
+    if (m && (!opts?.titleInFm || m[1].trim() === (opts.title ?? "").trim())) {
+      kept.splice(h1Idx, 1);
+      if (h1Idx > 0 && h1Idx < kept.length && kept[h1Idx - 1].trim() === "" && kept[h1Idx].trim() === "") {
+        kept.splice(h1Idx, 1);
+      }
+    }
+  }
+
+  return kept.join("\n").trim();
+}
+
+/** Extracts a clean single-line snippet from a note body for list previews,
+ *  stripping block syntax and image embeds while preserving links. */
+export function noteBodySnippet(body: string, maxLen = 160): string {
+  const stripped = String(body || "")
+    .replace(/!\[\[[^\]]*\]\]/g, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "");
+  for (const rawLine of stripped.split("\n")) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    if (/^(?:`{3,}|~{3,})/.test(trimmed)) continue;
+    if (/^[-*_]{3,}$/.test(trimmed)) continue;
+
+    let clean = trimmed
+      .replace(/^#{1,6}\s+/, "")
+      .replace(/^(?:>\s*)+/, "")
+      .replace(/^(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!clean) continue;
+    if (clean.length > maxLen) {
+      clean = clean.slice(0, Math.max(1, maxLen - 1)).trimEnd() + "…";
+    }
+    return clean;
+  }
+  return "";
+}

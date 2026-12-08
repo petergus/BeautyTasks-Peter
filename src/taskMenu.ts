@@ -148,6 +148,7 @@ export function showTaskMenu(ctx: PageCtx, task: Task, x: number, y: number, doc
     row("copy", t("menu_duplicate"), () => void plugin.duplicateTask(task));
     row("bookmark-plus", t("menu_save_as_template"), () => void plugin.saveTaskAsTemplate(task));
     row("link", t("menu_copy_link"), () => copyTaskLink(plugin.app, task.path));
+    row("panel-right", t("menu_open_note_split"), () => void plugin.openTaskInNoteSplit(task.path, { focus: false, sourceLeaf: ctx.leaf }));
     row("file-text", t("menu_open_task_note"), () => openTaskNote(plugin.app, task.path));
     pop.createDiv({ cls: "bt-plus-sep" });
     // Mit Bestätigung – gleicher Dialog (Titel + Kaskaden-Hinweis) wie das Löschen im Task-Modal.

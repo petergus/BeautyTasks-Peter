@@ -85,6 +85,11 @@ describe("rowSig – Werte, die nicht in der Aufgabe stehen", () => {
     expect(rowSig(BASIS, look({ comments: () => 2 }))).not.toBe(rowSig(BASIS, look()));
   });
 
+  it("bemerkt Änderungen an Notizinhalt und Snippet", () => {
+    expect(rowSig(BASIS, look({ hasNoteBody: () => true }))).not.toBe(rowSig(BASIS, look({ hasNoteBody: () => false })));
+    expect(rowSig(BASIS, look({ noteSnippet: () => "Neu" }))).not.toBe(rowSig(BASIS, look({ noteSnippet: () => "Alt" })));
+  });
+
   it("bemerkt, wenn die Elternaufgabe umbenannt wird – ihr Titel steht in der Zeile", () => {
     const umbenannt = look({ title: () => "Anderer Elterntitel" });
     expect(rowSig(BASIS, umbenannt)).not.toBe(rowSig(BASIS, look()));

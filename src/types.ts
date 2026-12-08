@@ -160,6 +160,7 @@ export interface BeautyTasksSettings {
   fontHeadingPct: number;  // Skalierung Sektionsüberschriften der Seitenleiste in % (100 = Standard)
   fontSectionPct: number;  // Skalierung Datums-/Abschnittsüberschriften in den Listen in % (100 = Standard)
   showDescriptionInList: boolean;  // Beschreibungs-Vorschau unter dem Titel in Listen
+  showNoteBodyInList: boolean;     // Fallback-Vorschau aus dem Notiz-Body, wenn description leer ist
   showProjectDescription: boolean; // Beschreibung unter dem Seitentitel von Projekt/Bereich/Filter
   metaTheme: "minimalisdo" | "colorado" | "user";  // Meta-Farbstil: Minimalisdo (grau) / Colorado (farbig) / User (eigene Farben aus metaColors)
   metaColors: Partial<Record<MetaColorKey, string>>;   // einzeln überschreibbare Meta-Farben (s. MetaColorKey)
@@ -233,6 +234,7 @@ export const DEFAULT_SETTINGS: BeautyTasksSettings = {
   fontHeadingPct: 100,
   fontSectionPct: 100,
   showDescriptionInList: true,
+  showNoteBodyInList: true,
   showProjectDescription: true,
   metaTheme: "minimalisdo",
   metaColors: {},

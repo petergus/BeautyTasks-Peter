@@ -754,8 +754,10 @@ body {
    klebten die Buttons an der Erfassungszeile. `~` statt `+`, weil .bt-st nicht direkter
    Vorgaenger der Fusszeile ist (der Detailbereich liegt dazwischen). */
 .bt-task-modal .bt-st:not(.bt-hidden) ~ .bt-foot,
+.bt-task-modal .bt-note-sec:not(.bt-hidden) ~ .bt-foot,
 .bt-task-modal .bt-details:not(.bt-hidden) + .bt-foot { position: relative; margin-top: 24px; }
 .bt-task-modal .bt-st:not(.bt-hidden) ~ .bt-foot::before,
+.bt-task-modal .bt-note-sec:not(.bt-hidden) ~ .bt-foot::before,
 .bt-task-modal .bt-details:not(.bt-hidden) + .bt-foot::before {
   content: ""; position: absolute; top: -12px;   /* mittig: 12px zum Eingabefeld, 12px zu den Buttons */
   left: calc(-1 * var(--size-4-4) - 4px); right: calc(-1 * var(--size-4-4) - 4px);
@@ -1114,6 +1116,13 @@ body {
    ::after (bzw. der border-bottom der letzten Unteraufgabe) den unteren Akzent-Rahmen. */
 .bt-task.is-focus::after { display: none; }
 .bt-task.is-focus.bt-last-sub { border-bottom-color: transparent; }
+.bt-task.is-note-selected {
+  background: hsla(var(--interactive-accent-hsl), 0.12);
+  border-radius: 6px;
+  box-shadow: inset 2px 0 0 var(--interactive-accent);
+}
+.bt-task.is-note-selected::after { display: none; }
+.bt-task.is-note-selected.bt-last-sub { border-bottom-color: transparent; }
 
 /* Runde Checkbox */
 .bt-check {
@@ -1353,6 +1362,20 @@ body.bt-meta-colorado {
 .bt-comments-ic { display: inline-flex; }
 .bt-comments-ic svg { width: 14px; height: 14px; }
 .bt-comments-n { font-size: 0.92em; }
+
+/* Notiz-Inhalt-Indikator (Seite mit Text): klickbar fuer Split-Vorschau, Hover = Seitenvorschau */
+.bt-view .bt-note-ind {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 1px 3px; border-radius: 4px; cursor: pointer;
+  color: var(--bt-c-comments, var(--text-muted));
+}
+.bt-view .bt-note-ind:hover {
+  color: var(--interactive-accent);
+  background: var(--background-modifier-hover);
+}
+.bt-view .bt-note-ind:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.bt-note-ind-ic { display: inline-flex; }
+.bt-note-ind-ic svg { width: 13px; height: 13px; }
 /* Unteraufgaben-Fortschritt (wenn „Unteraufgaben anzeigen" aus): list-checks + erledigt/gesamt.
    Klickbar – klappt diese eine Aufgabe auf/zu. Dezent wie die anderen Meta-Chips (Datum/Deadline),
    die auch keinen Hover-Hintergrund haben; im aufgeklappten Zustand (is-open) in der Akzentfarbe. */
@@ -1435,6 +1458,30 @@ body.bt-meta-colorado {
   align-items: center;
   gap: 8px;
 }
+.bt-row-edit {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 3px; border-radius: 5px; border: none; box-shadow: none;
+  background: transparent; color: var(--text-muted); cursor: pointer;
+  opacity: 0; transition: opacity 0.12s; height: auto; min-height: 0; line-height: 1;
+}
+.bt-row-edit > span { display: inline-flex; }
+.bt-row-edit svg { width: 13px; height: 13px; }
+.bt-task:hover .bt-row-edit,
+.bt-task.is-note-selected .bt-row-edit,
+.bt-row-edit:focus-visible,
+.is-mobile .bt-row-edit { opacity: 1; }
+.bt-row-edit:hover { color: var(--text-normal); background: var(--background-modifier-hover); }
+
+/* Note preview section inside TaskModal */
+.bt-task-modal .bt-note-sec { padding-top: 8px; }
+.bt-task-modal .bt-note-head-acts { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; }
+.bt-task-modal .bt-note-preview {
+  max-height: 220px; overflow-y: auto; margin-top: 6px; padding: 8px 10px;
+  border-radius: 6px; background: var(--background-secondary);
+  font-size: 0.9em; line-height: 1.45; user-select: text;
+}
+.bt-task-modal .bt-note-preview > :first-child { margin-top: 0; }
+.bt-task-modal .bt-note-preview > :last-child { margin-bottom: 0; }
 /* ── „Aufgabennotiz bearbeiten" – Aktion rechts in der Kommentar-Kopfzeile ──
    Sitzt an derselben Stelle wie „Erledigte ausblenden" bei den Unteraufgaben und holt Groesse,
    Farbe, Abstaende und Hover aus .bt-sec-act. Frueher ein eigener Kasten mit Hintergrund und
@@ -1969,6 +2016,12 @@ body.bt-task-modal-open .popover.hover-popover { z-index: calc(var(--layer-modal
 }
 .bt-view .bt-board-head .bt-head-actions .bt-manage-btn:hover,
 .bt-view .bt-manage-header .bt-head-actions .bt-manage-btn:hover { background: var(--background-modifier-hover); color: var(--text-normal); }
+.bt-view .bt-board-head .bt-head-actions .bt-manage-btn.is-active,
+.bt-view .bt-manage-header .bt-head-actions .bt-manage-btn.is-active {
+  color: var(--interactive-accent);
+  border-color: hsla(var(--interactive-accent-hsl), 0.45);
+  background: hsla(var(--interactive-accent-hsl), 0.14);
+}
 .bt-view .bt-board-head .bt-head-actions .bt-manage-btn > span,
 .bt-view .bt-manage-header .bt-head-actions .bt-manage-btn > span { display: grid; place-items: center; margin: 0; }
 .bt-view .bt-board-head .bt-head-actions .bt-manage-btn svg,

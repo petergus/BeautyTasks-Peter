@@ -222,6 +222,13 @@ export class BeautyTasksSettingTab extends PluginSettingTab {
         p.renderAll();
       }));
 
+    new Setting(containerEl).setName(t("set_show_note_body")).setDesc(t("set_show_note_body_desc")).addToggle((tg) =>
+      tg.setValue(p.settings.showNoteBodyInList).onChange(async (v) => {
+        p.settings.showNoteBodyInList = v;
+        await p.saveSettings();
+        p.renderAll();
+      }));
+
     new Setting(containerEl).setName(t("set_show_proj_desc")).setDesc(t("set_show_proj_desc_desc")).addToggle((tg) =>
       tg.setValue(p.settings.showProjectDescription).onChange(async (v) => {
         p.settings.showProjectDescription = v;

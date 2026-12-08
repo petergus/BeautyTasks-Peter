@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { parseDetailLog, serializeDetailLog, splitContent, composeContent, nowLogTs, formatLogTime, isDocumentBody, hasOwnContent, LOG_HEADING, rebuildWithLog } from "../src/detailLog";
+import { parseDetailLog, serializeDetailLog, splitContent, composeContent, nowLogTs, formatLogTime, isDocumentBody, hasOwnContent, LOG_HEADING, rebuildWithLog, extractNoteBody, noteBodySnippet } from "../src/detailLog";
 import { setLocale } from "../src/i18n";
 
 beforeEach(() => setLocale("en"));
@@ -203,5 +203,46 @@ describe("formatLogTime", () => {
   });
   it("ungültiger Zeitstempel wird unverändert zurückgegeben", () => {
     expect(formatLogTime("kein datum")).toBe("kein datum");
+  });
+});
+
+describe("extractNoteBody & noteBodySnippet", () => {
+  const FM = "---\ntype: task\nid: t1\n---\n";
+
+  it("returns empty string when note only has frontmatter and H1 title", () => {
+    expect(extractNoteBody(FM + "\n# My Task\n")).toBe("");
+    expect(extractNoteBody(FM + "\n# My Task\n", { titleInFm: true, title: "My Task" })).toBe("");
+  });
+
+  it("keeps leading H1 when titleInFm is true and H1 differs from task title", () => {
+    expect(extractNoteBody(FM + "\n# Meeting Notes\n\nAgenda item\n", { titleInFm: true, title: "My Task" }))
+      .toBe("# Meeting Notes\n\nAgenda item");
+  });
+
+  it("strips BeautyTasks log heading and log callouts while keeping body before and after", () => {
+    const content = FM
+      + "Pre-heading note\n\n# My Task\n\nBody paragraph\n\n"
+      + LOG_HEADING + "\n\n> [!log] 2026-06-15 10:00:00\n> A comment\n> second line\n\nAfter log note\n";
+    expect(extractNoteBody(content, { titleInFm: false, title: "My Task" }))
+      .toBe("Pre-heading note\n\nBody paragraph\n\nAfter log note");
+  });
+
+  it("preserves regular blockquotes outside [!log] callouts", () => {
+    const content = FM + "\n# My Task\n\n> Important quote\n\n" + LOG_HEADING + "\n\n> [!log] x\n> K\n\n> Trailing quote\n";
+    expect(extractNoteBody(content)).toBe("> Important quote\n\n> Trailing quote");
+  });
+
+  it("keeps image-only body non-empty while snippet returns empty string", () => {
+    const body = extractNoteBody(FM + "\n# My Task\n\n![[screenshot.png]]\n");
+    expect(body).toBe("![[screenshot.png]]");
+    expect(noteBodySnippet(body)).toBe("");
+  });
+
+  it("formats single-line snippet stripping block syntax while keeping wikilinks and truncating", () => {
+    expect(noteBodySnippet("## Heading\n\nMore text")).toBe("Heading");
+    expect(noteBodySnippet("- [ ] Check [[Project Plan]]")).toBe("Check [[Project Plan]]");
+    expect(noteBodySnippet("> Quoted   line\nsecond")).toBe("Quoted line");
+    expect(noteBodySnippet("```\ncode\n```\nActual text")).toBe("code");
+    expect(noteBodySnippet("a".repeat(20), 10)).toBe("aaaaaaaaa…");
   });
 });

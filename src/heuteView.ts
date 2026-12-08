@@ -1,4 +1,4 @@
-import { ItemView, WorkspaceLeaf, setIcon, MarkdownRenderer, Component, Keymap, Menu, TFile, ViewStateResult } from "obsidian";
+import { ItemView, WorkspaceLeaf, setIcon, MarkdownRenderer, Component, Keymap, Menu, TFile, ViewStateResult, HoverPopover } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { PageCtx, PageRef, pageInfo, samePage, manageTitleKey } from "./pageCtx";
 import { dragTask, dragFromCol, startTaskDrag, endTaskDrag, applyDropPage } from "./taskDrag";
@@ -144,6 +144,19 @@ function pageTop(c: HTMLElement, layout: PageLayout): HTMLElement {
   return bar.createDiv({ cls: "bt-sizer bt-page-top-in" + (wide ? " bt-sizer-board" : "") });
 }
 
+function noteSplitButton(actions: HTMLElement, ctx: PageCtx): void {
+  const active = ctx.plugin.noteSplitActive();
+  const btn = actions.createEl("button", { cls: "bt-manage-btn bt-note-split-btn" + (active ? " is-active" : "") });
+  tip(btn, active ? t("note_split_close") : t("note_split_open"));
+  btn.setAttr("aria-pressed", String(active));
+  setIcon(btn.createSpan(), "panel-right");
+  btn.onclick = (e) => {
+    e.stopPropagation();
+    const view = ctx.leaf.view instanceof MainView ? ctx.leaf.view : undefined;
+    void ctx.plugin.toggleNoteSplit(view);
+  };
+}
+
 /** Rendert eine Dashboard-Ansicht in ein angehängtes DOM-Element (Deferred-sicher). */
 export function renderViewInto(c: HTMLElement, ctx: PageCtx, view: ViewId): void {
   markIndexReady(ctx);
@@ -159,13 +172,17 @@ export function renderViewInto(c: HTMLElement, ctx: PageCtx, view: ViewId): void
     const top = pageTop(c, ctx.opts.layout);
     const head = top.createDiv({ cls: "bt-board-head" });
     head.createEl("h1", { text: viewTitle(view) });
-    anzeigeButton(head.createDiv({ cls: "bt-head-actions" }), ctx);   // rechts an der Pane-Kante
+    const actions = head.createDiv({ cls: "bt-head-actions" });   // rechts an der Pane-Kante
+    noteSplitButton(actions, ctx);
+    anzeigeButton(actions, ctx);
     const add = top.createDiv({ cls: "bt-add" });
     add.createSpan({ cls: "bt-add-icon" });
     add.createSpan({ text: t("btn_add_task") });
     add.onclick = () => plugin.openNewTask(undefined, undefined, view === "heute", undefined, addDue(ctx));
   } else if (view !== "erledigt") {
-    root.createEl("h1", { text: viewTitle(view) });   // „Erledigt" bekommt einen Kopf mit Tabs (unten)
+    const head = root.createDiv({ cls: "bt-board-head" });
+    head.createEl("h1", { text: viewTitle(view) });   // „Erledigt" bekommt einen Kopf mit Tabs (unten)
+    noteSplitButton(head.createDiv({ cls: "bt-head-actions" }), ctx);
   }
 
   const idx = plugin.index;
@@ -309,6 +326,7 @@ export function renderViewInto(c: HTMLElement, ctx: PageCtx, view: ViewId): void
     // Kebab + Tabs rechts gruppieren: der Kebab sitzt (wie die Projekt-/Bereichs-Kebabs) links neben
     // den Tabs und trägt dieselbe Button-/Menü-CSS (bt-manage-btn + natives Obsidian-Menü).
     const headActions = header.createDiv({ cls: "bt-head-actions" });
+    noteSplitButton(headActions, ctx);
     // Papierkorb-Aktionen im Kebab (nur im Papierkorb-Tab und nur wenn etwas drin ist):
     // Alle wiederherstellen (reversibel) · Papierkorb leeren (destruktiv -> Bestätigung).
     if (ctx.doneTab === "trash" && idx.cancelled().length) {
@@ -665,6 +683,7 @@ function pageHeader(root: HTMLElement, ctx: PageCtx, titleEl: HTMLElement, opts:
     setIcon(kebab.createSpan(), "more-horizontal");
     kebab.onclick = (e) => { e.stopPropagation(); const m = new Menu(); buildItemMenu(m, plugin, it, "board"); m.showAtMouseEvent(e); };
   }
+  noteSplitButton(actions, ctx);
   anzeigeButton(actions, ctx);
 }
 
@@ -1629,6 +1648,8 @@ function sigLookup(ctx: PageCtx): SigLookup {
     comments: (p) => idx.commentsOf(p),
     children: (p) => idx.children(p),
     expanded: (p) => subsExpanded(ctx, p, subs),
+    hasNoteBody: (p) => idx.hasNoteBody(p),
+    noteSnippet: (p) => idx.noteSnippetOf(p),
   };
 }
 
@@ -1643,6 +1664,7 @@ function frameSig(ctx: PageCtx, opts: ViewOptions, headSig: string): string {
     // Aus der Suche angesprungen: das Hervorheben UND das Scrollen passieren beim Bauen der
     // Zeile (applyFlash). Steht ein Sprung an, muss also gebaut werden, nicht gepatcht.
     ctx.plugin.flashPath ?? "",
+    ctx.plugin.noteSplitActive() ? "1" : "0",
     settingsSig(ctx.plugin),
   ].join("|");
 }
@@ -1659,7 +1681,7 @@ function noteHeadSig(plugin: BeautyTasksPlugin, path: string | null): string {
 /** Einstellungen, die in JEDER Zeile stecken (und beim Patchen nicht neu gelesen würden). */
 function settingsSig(plugin: BeautyTasksPlugin): string {
   const s = plugin.settings;
-  return [s.showDescriptionInList, s.metaTheme, s.chipsIconsOnly, s.locale].join(",");
+  return [s.showDescriptionInList, s.showNoteBodyInList, s.metaTheme, s.chipsIconsOnly, s.locale].join(",");
 }
 
 /** Versucht, die bereits gezeichnete Liste in `c` nur nachzufüllen. true = erledigt,
@@ -1750,6 +1772,9 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
     task, today, depth, trash, flat: opts.flat,
     onProjectPage: ctx.page.kind === "project",
     showDescription: plugin.settings.showDescriptionInList,
+    hasNoteBody: plugin.index.hasNoteBody(task.path),
+    noteSnippet: plugin.index.noteSnippetOf(task.path),
+    showNoteSnippet: plugin.settings.showNoteBodyInList,
     impliedDate: opts.impliedDate, deadlineImplied: opts.deadlineImplied, hideProject: opts.hideProject,
     parentTitle: task.parent ? plugin.index.get(task.parent)?.title : undefined,
     comments: plugin.index.commentsOf(task.path),
@@ -1759,6 +1784,7 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
   if (depth) row.style.setProperty("--bt-depth", String(depth));
   row.dataset.path = task.path;
   if (task.path === menuHoldPath()) row.addClass("bt-menu-hold");   // offenes Kontextmenü hält das Hover
+  if (plugin.noteSplitCurrentPath() === task.path) row.addClass("is-note-selected");
   plugin.applyFlash(row, task.path);   // aus der Suche angesprungen? -> hervorheben + ins Bild scrollen
 
   // Griff zum Einsortieren – nur bei Sortierung „Manuell" und nur in der Liste (die Karte im Board
@@ -1805,9 +1831,12 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
   const body = row.createDiv({ cls: "bt-body" });
   renderLinkedText(body.createDiv({ cls: "bt-title" }), ctx, task.title, task.path);
 
-  // Beschreibungs-Vorschau (einzeilig, gekürzt) – aus dem Frontmatter (`description`), optional
-  // per Einstellung. Bild-/Embed-Syntax wird entfernt, damit die Zeile nie zu einem Block aufgeht.
-  if (plan.description) renderLinkedText(body.createDiv({ cls: "bt-desc" }), ctx, plan.description, task.path);
+  // Beschreibungs-Vorschau (einzeilig, gekürzt) – aus dem Frontmatter (`description`) oder optional
+  // als Fallback die erste Zeile des Notiz-Bodys. Bild-/Embed-Syntax wird entfernt.
+  if (plan.description) {
+    const descEl = body.createDiv({ cls: "bt-desc" + (plan.descriptionFromBody ? " bt-desc-body" : "") });
+    renderLinkedText(descEl, ctx, plan.description, task.path);
+  }
 
   const meta = body.createDiv({ cls: "bt-meta" });
   // Hauptaufgaben-Link ganz vorn als normales Meta-Icon: an jeder Unteraufgabe, die hier auf
@@ -1894,6 +1923,24 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
     const ic = chip.createSpan({ cls: "bt-comments-ic" }); setIcon(ic, "paperclip");
     chip.createSpan({ cls: "bt-comments-n", text: String(plan.comments) });
   }
+  // Notiz-Inhalt: eigenes Symbol, zeigt bei Hover die Seitenvorschau und öffnet per Klick im Split.
+  if (plan.hasNoteBody) {
+    const noteBtn = meta.createSpan({ cls: "bt-note-ind", attr: { role: "button", tabindex: "0" } });
+    tip(noteBtn, t("note_body_open_split"));
+    setIcon(noteBtn.createSpan({ cls: "bt-note-ind-ic" }), "file-text");
+    noteBtn.addEventListener("mouseenter", (e) => {
+      plugin.app.workspace.trigger("hover-link", {
+        event: e, source: "beautytasks", hoverParent: ctx.hoverParent,
+        targetEl: noteBtn, linktext: task.path, sourcePath: task.path,
+      });
+    });
+    const openNote = (e: Event): void => {
+      e.stopPropagation();
+      void plugin.openTaskInNoteSplit(task.path, { focus: false, sourceLeaf: ctx.leaf });
+    };
+    noteBtn.onclick = openNote;
+    noteBtn.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openNote(e); } };
+  }
   // Unteraufgaben-Badge: an JEDER Hauptaufgabe mit (nicht-abgebrochenen) Kindern, in ALLEN Modi
   // (list-checks + „erledigt/gesamt"). Klick klappt DIESE eine Aufgabe auf/zu – der Default kommt
   // vom Modus (subsExpanded): „Eingerückt" offen, „Kompakt" zu. Auf einer Karte (flat) ist es
@@ -1930,24 +1977,34 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
     iconBtn(acts, "archive-restore", t("btn_restore"), () => void plugin.restoreTask(task));
     iconBtn(acts, "trash-2", t("btn_delete_forever"),
       () => confirmInline(acts, t("confirm_delete_forever_q"), () => void plugin.deleteTaskForever(task.path), () => plugin.renderAll()));
-  } else if (plan.backlink) {
-    // Rechte Zone: nur der @Projekt-Verweis (der Hauptaufgaben-Link sitzt links in der Meta-Zeile).
-    // WANN er erscheint, entscheidet rowPlan; hier steht nur, wohin der Klick führt.
+  } else if (plan.backlink || plugin.noteSplitActive()) {
+    // Rechte Zone: @Projekt-Verweis + (im Notiz-Split) direkter Bearbeiten-Knopf fürs Aufgaben-Modal.
     const extras = row.createDiv({ cls: "bt-extras" });
-    const bl = extras.createEl("a", { cls: "bt-backlink", text: "@" + (plan.backlink.inbox ? t("nav_inbox") : plan.backlink.text) });
-    const ziel: PageRef = plan.backlink.inbox ? { kind: "project", key: INBOX_KEY } : { kind: "project", key: task.project! };
-    bl.onclick = (e) => { e.stopPropagation(); ctx.open(ziel); };
+    if (plan.backlink) {
+      const bl = extras.createEl("a", { cls: "bt-backlink", text: "@" + (plan.backlink.inbox ? t("nav_inbox") : plan.backlink.text) });
+      const ziel: PageRef = plan.backlink.inbox ? { kind: "project", key: INBOX_KEY } : { kind: "project", key: task.project! };
+      bl.onclick = (e) => { e.stopPropagation(); ctx.open(ziel); };
+    }
+    if (plugin.noteSplitActive()) {
+      const ed = extras.createEl("button", { cls: "bt-row-edit" });
+      tip(ed, t("menu_edit_task"));
+      setIcon(ed.createSpan(), "pencil");
+      ed.onclick = (e) => { e.stopPropagation(); plugin.openEditTask(task); };
+    }
   }
-  // Klick auf die Zeile öffnet die Aufgabe (kein separater Stift – wäre redundant).
-  // MIT Modifier stattdessen die NOTIZ – dieselbe Geste, die in der Seitenleiste (navItem) und
-  // in Aufgaben-Links (renderLinkedText) schon „woanders öffnen" bedeutet. Über Keymap.isModEvent
-  // statt selbst abgefragter Tasten: plattformrichtig (Cmd auf macOS, Ctrl sonst) und mit Shift
-  // von allein im geteilten Fenster. Ohne Modifier bleibt alles wie bisher.
-  // Links im Titel fangen ihren Klick vorher ab (stopPropagation) – Mod+Klick dort öffnet
-  // weiterhin das Linkziel, nicht die Aufgabennotiz.
   row.onclick = (e) => {
     const mod = Keymap.isModEvent(e);
-    if (mod) openTaskNote(plugin.app, task.path, mod); else plugin.openEditTask(task);
+    if (mod) { openTaskNote(plugin.app, task.path, mod); return; }
+    if (plugin.noteSplitActive()) {
+      void plugin.openTaskInNoteSplit(task.path, { focus: false, sourceLeaf: ctx.leaf });
+      return;
+    }
+    plugin.openEditTask(task);
+  };
+  row.ondblclick = (e) => {
+    if (!plugin.noteSplitActive() || Keymap.isModEvent(e)) return;
+    e.stopPropagation();
+    plugin.openEditTask(task);
   };
   // Mittelklick öffnet die Notiz in einem neuen Tab (die Geste, die im Browser und in Obsidians
   // Dateiliste dasselbe tut). `onauxclick`, weil die mittlere Taste gar kein `click` auslöst;
@@ -2505,6 +2562,7 @@ function readPlanMates(v: unknown): Partial<Record<"note" | "daily", string>> | 
  * Scrollpositionen, Klappzustände und sein Layout (s. setLayout).
  */
 export class MainView extends ItemView {
+  hoverPopover: HoverPopover | null = null;
   private unsub: (() => void) | null = null;
   private unsubTpl: (() => void) | null = null;
   private renderComp: Component | null = null;
@@ -2761,6 +2819,8 @@ export class MainView extends ItemView {
     const st = this.tab;   // DASSELBE Objekt, keine Kopie – nur so sehen die Getter jede Änderung
     return {
       plugin: this.plugin,
+      leaf: this.leaf,
+      hoverParent: this,
       id: this.id,
       page: this.page,
       pageKey: info.key,
@@ -2797,6 +2857,8 @@ export class MainView extends ItemView {
     // das Ereignis auch einen vom Browser geklemmten Wert zurück – die Erinnerung korrigiert
     // sich damit selbst, wenn die Seite kürzer geworden ist.
     this.registerDomEvent(this.contentEl, "scroll", () => listScroll.set(this.scrollKey(), this.contentEl.scrollTop));
+    this.contentEl.setAttr("tabindex", "-1");
+    this.registerDomEvent(this.contentEl, "keydown", (e) => this.onNoteSplitKey(e));
     if (!this.unsub) this.unsub = this.plugin.index.subscribe(() => this.draw());
     // Zweites Abo auf den Vorlagen-Index: Die Vorlagen-Übersicht liest aus ihm, und er meldet
     // getrennt. Ohne das bliebe die Seite nach Umbenennen, Löschen oder einer im Editor
@@ -2815,6 +2877,34 @@ export class MainView extends ItemView {
   /** Beim Sichtbarwerden nachziehen, falls in der Zwischenzeit vorgemerkt (s. draw). */
   drawIfDirty(): void { if (this.dirty) this.draw(); }
   onResize(): void { this.drawIfDirty(); }
+
+  private onNoteSplitKey(e: KeyboardEvent): void {
+    if (!this.plugin.noteSplitActive()) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+    if (e.key === "Enter") {
+      const cur = this.plugin.noteSplitCurrentPath();
+      const task = cur ? this.plugin.index.get(cur) : undefined;
+      if (!task) return;
+      e.preventDefault();
+      this.plugin.openEditTask(task);
+      return;
+    }
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const rows = Array.from(this.contentEl.querySelectorAll<HTMLElement>(".bt-task[data-path]"));
+    if (!rows.length) return;
+    e.preventDefault();
+    const cur = this.plugin.noteSplitCurrentPath();
+    const idx = cur ? rows.findIndex((r) => r.dataset.path === cur) : -1;
+    const nextIdx = e.key === "ArrowDown"
+      ? (idx === -1 ? 0 : Math.min(rows.length - 1, idx + 1))
+      : (idx === -1 ? rows.length - 1 : Math.max(0, idx - 1));
+    const nextRow = rows[nextIdx];
+    const nextPath = nextRow?.dataset.path;
+    if (!nextPath) return;
+    nextRow.scrollIntoView({ block: "nearest" });
+    void this.plugin.openTaskInNoteSplit(nextPath, { focus: false, sourceLeaf: this.leaf });
+  }
 
   draw(): void {
     if (!this.contentEl) return;
