@@ -54,6 +54,8 @@ describe("escapeTriggers – Uhrzeit", () => {
     ["Zahnarzt um 20:00", "Zahnarzt \\um \\20:00"],
     ["Meeting 14:15", "Meeting \\14:15"],
     ["call 7pm", "call \\7pm"],
+    ["Call Bob tomorrow at 3pm", "Call Bob \\tomorrow \\at \\3pm"],
+    ["Call Tom", "Call \\Tom"],
     ["Anruf um 9 uhr", "Anruf \\um \\9 \\uhr"],
   ])("%s -> %s", (raw, expected) => {
     const { next, after } = klick(raw);

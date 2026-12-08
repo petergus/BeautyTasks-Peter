@@ -67,12 +67,15 @@ export interface DropPage { project?: string | null; label?: string }
  * Schreibt NUR, wenn sich wirklich etwas ändert – ein Zug innerhalb derselben Seite (der Normalfall)
  * fasst die Notiz nicht an.
  */
-export async function applyDropPage(plugin: BeautyTasksPlugin, task: Task, page: DropPage): Promise<void> {
+export async function applyDropPage(plugin: BeautyTasksPlugin, task: Task, page: DropPage): Promise<Task> {
   if (page.label && !task.labels.includes(page.label)) await plugin.swapTaskLabel(task, null, page.label);
-  if (page.project === undefined) return;                    // Seite ohne Projekt-Dimension
+  if (page.project === undefined) return task;               // Seite ohne Projekt-Dimension
   // Eingang und „gar kein Projekt" sind derselbe Zustand (null) – so trifft der Vergleich unten
   // auch den Fall „liegt schon im Eingang, wurde in den Eingang gezogen".
   const cur = task.project && !isInboxLink(task.project) ? task.project : null;
-  if (cur === page.project) return;
-  await plugin.setTaskProject(task, page.project);           // null = Projekt entfernen (Eingang)
+  if (cur === page.project) return task;
+  const nextPath = (await plugin.setTaskProject(task, page.project)) || task.path;   // null = Projekt entfernen (Eingang)
+  return nextPath === task.path && task.project === page.project
+    ? task
+    : { ...task, path: nextPath, project: page.project };
 }

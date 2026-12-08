@@ -1,10 +1,10 @@
 import { Modal, TFile, Notice, setIcon, Platform, HoverPopover } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { Task, TaskStatus } from "./types";
-import { createTaskNote, listProjectsAndAreas, projectLabel, projectWikiLink, knownProjectNames, createProjectNote, todayIso, ensureCanonicalFm, isInboxLink, copyTaskLink, setTaskTitle, TaskFields, EditScope } from "./taskService";
+import { createTaskNote, moveTaskNoteToProject, listProjectsAndAreas, projectLabel, projectWikiLink, knownProjectNames, createProjectNote, todayIso, ensureCanonicalFm, isInboxLink, copyTaskLink, setTaskTitle, TaskFields, EditScope } from "./taskService";
 import { formatDateTime, combineDT } from "./format";
 import { openPopover, popRow } from "./popover";
-import { applyQuickEntry, emptyQuickEntryState, escapeTriggers, QuickEntryState } from "./quickEntry";
+import { applyQuickEntry, emptyQuickEntryState, escapeTriggers, extractLiteralTokens, QuickEntryState } from "./quickEntry";
 import { readLog } from "./detailLog";
 import { DetailLogView } from "./detailLogView";
 import { SubtaskList } from "./subtaskList";
@@ -44,6 +44,7 @@ export class TaskModal extends Modal {
   private duePinned = false;          // true sobald Datum manuell gesetzt -> NL überschreibt nicht mehr
   private cleanTitle = "";            // Titel ohne erkannte Datum-/Label-Token
   private nl: QuickEntryState = emptyQuickEntryState();  // aus dem Titel Erkanntes (trennt es von Manuellem)
+  private baselineTokens: string[] = [];                 // wörtliche Token aus dem gespeicherten Titel einer bestehenden Aufgabe
   /** Aufgaben des Vaults oder eine Vorlage (s. EditScope). Wird an JEDES Kindmodal und an die
    *  Unteraufgaben-Sektion weitergereicht – wer eine Vorlage bearbeitet, bleibt beim Aufklappen
    *  einer Unteraufgabe in der Vorlage. */
@@ -167,6 +168,11 @@ export class TaskModal extends Modal {
       scope: () => this.editScope,
     });
 
+    if (this.existing) {
+      const projects = this.opts.hideProjekt ? [] : knownProjectNames(this.app);
+      const [y, mo, d] = todayIso().split("-").map(Number);
+      this.baselineTokens = extractLiteralTokens(this.existing.title, projects, new Date(y, mo - 1, d));
+    }
     this.applyParse();
     this.renderChips();
     this.subs.mount(this.subsWrap);
@@ -283,7 +289,8 @@ export class TaskModal extends Modal {
   }
 
   /** Natural-Language: Datum, #Labels und @Projekt aus dem Titel erkennen und übernehmen.
-   *  Datum nur, solange nicht manuell gesetzt; Labels werden ergänzt. */
+   *  Datum nur, solange nicht manuell gesetzt; Labels werden ergänzt. Bestehende Aufgaben schützen
+   *  bereits gespeicherte Token über baselineTokens, sodass neu getippte Auslöser trotzdem greifen. */
   private applyParse(): void {
     const r = applyQuickEntry(this.f.title, {
       due: this.f.due ?? null, dueTime: this.f.dueTime ?? null, priority: this.f.priority ?? "normal",
@@ -291,11 +298,7 @@ export class TaskModal extends Modal {
       recurrence: this.f.recurrence ?? null,
     }, this.nl, {
       enabled: this.plugin.settings.parseNaturalLanguage,
-      // Bestehende Aufgabe: der gespeicherte Titel ist Text, kein Befehl. Er wurde bei der Erfassung
-      // bereits geparst – ein zweiter Lauf läse „heute" erneut als Datum und löschte das Wort aus
-      // dem Titel (beim Schließen wird automatisch gespeichert). Betrifft jeden Titel mit
-      // Auslöserwort: per `\heute` geschützt, importiert oder von Hand geschrieben.
-      frozen: !!this.existing,
+      frozen: false,
       duePinned: this.duePinned,
       today: todayIso(),
       // @Projekt erkennen wie in der Schnelleingabe. Dass es hier auch einen Projekt-Wähler gibt,
@@ -306,13 +309,10 @@ export class TaskModal extends Modal {
       // NICHT im Unteraufgaben-Modus: Dort ist der Wähler bewusst verborgen, weil die
       // Unteraufgabe das Projekt der Hauptaufgabe erbt – ein @Projekt verstellte etwas,
       // das man gar nicht sieht.
-      //
-      // Bestehende Aufgaben sind ohnehin außen vor (frozen, s. oben): Ein alter Titel mit „@"
-      // ist Text, kein Befehl.
       projects: this.opts.hideProjekt ? [] : knownProjectNames(this.app),
-      // Fällt das @-Wort wieder aus dem Titel, gilt wieder das Projekt der Seite, aus der dieser
-      // Dialog geöffnet wurde (nicht stur „Eingang").
-      defaultProject: this.defaultProject ?? null,
+      // Fällt das @-Wort wieder aus dem Titel, gilt wieder das ursprüngliche Projekt (bzw. das der Seite).
+      defaultProject: (this.existing ? this.existing.project : this.defaultProject) ?? null,
+      ignoreTokens: this.baselineTokens,
     });
     this.cleanTitle = r.title;
     Object.assign(this.f, r.fields);
@@ -329,6 +329,8 @@ export class TaskModal extends Modal {
     this.f.title = next;
     this.titleInput.value = next;
     this.f.recurrence = null;
+    this.nl.recurSrc = "";
+    this.nl.prevRecurrence = null;
     this.applyParse();
     return true;
   }
@@ -342,6 +344,11 @@ export class TaskModal extends Modal {
     // (der escapte Text setzt nichts mehr). KEIN pinDue: das Escape im Titel IST der Zustand,
     // ein spaeter getipptes „uebermorgen" soll wieder erkannt werden.
     this.f.due = null; this.f.dueTime = null; this.f.duration = null;
+    this.nl.dueFromTitle = false;
+    this.nl.dueSrc = "";
+    this.nl.timeSrc = "";
+    this.nl.prevDue = null;
+    this.nl.prevDueTime = null;
     this.applyParse();
     return true;
   }
@@ -359,11 +366,18 @@ export class TaskModal extends Modal {
       iconsOnly: chipsCompact(this.plugin.settings),
       applyStatus: (s) => void this.applyStatus(s),
       // Manuell gesetzt/geleert: der Titel besitzt das Datum ab jetzt nicht mehr.
-      pinDue: () => { this.duePinned = true; this.nl.dueSrc = ""; this.nl.timeSrc = ""; },
+      pinDue: () => {
+        this.duePinned = true;
+        this.nl.dueFromTitle = false;
+        this.nl.dueSrc = "";
+        this.nl.timeSrc = "";
+        this.nl.prevDue = null;
+        this.nl.prevDueTime = null;
+      },
       unparseDue: () => this.unparseDue(),
       unparseRecur: () => this.unparseRecur(),
       existingPath: this.existing?.path,
-      onParentPicked: (proj) => { if (proj) this.f.project = proj; if (!this.opts.hideProjekt) this.renderProjekt(); },
+      onParentPicked: (proj) => { if (proj) { this.f.project = proj; this.nl.project = null; this.nl.prevProject = null; } if (!this.opts.hideProjekt) this.renderProjekt(); },
       toggleDetails: () => this.toggleDetails(),
       detailsOpen: () => !this.logWrap.hasClass("bt-hidden"),
       // Elternaufgaben-Chip im festen „+ Subtask"-Modus (opts.parent) ausblenden – Parent steht fest.
@@ -587,7 +601,7 @@ export class TaskModal extends Modal {
       popRow(pop, "plus", t("pick_new_area"), () => this.startNewProject(pop, close, true)).addClass("bt-row-action");
 
       const { bereiche, projekte } = listProjectsAndAreas(this.app);
-      const pick = (name: string | null) => { this.projectPicked = true; this.f.project = name; this.renderProjekt(); close(); };
+      const pick = (name: string | null) => { this.projectPicked = true; this.f.project = name; this.nl.project = null; this.nl.prevProject = null; this.renderProjekt(); close(); };
       // Eingang = kein Projekt (Auswahl leert das Projekt-Feld).
       popRow(pop, "inbox", t("nav_inbox"), () => pick(null), isInboxLink(this.f.project));
       const group = (title: string, items: { path: string; icon: string; color: string | null }[]) => {
@@ -609,6 +623,7 @@ export class TaskModal extends Modal {
       const name = inp.value.trim();
       if (!name) return;
       const base = await createProjectNote(this.app, this.plugin.settings, name, asArea);
+      this.projectPicked = true;
       this.f.project = base; this.renderProjekt();
       close();
     };
@@ -674,6 +689,9 @@ export class TaskModal extends Modal {
     if (this.existing) {
       const file = this.app.vault.getAbstractFileByPath(this.existing.path);
       if (file instanceof TFile) {
+        const prevProject = isInboxLink(this.existing.project) ? null : this.existing.project;
+        const nextProject = isInboxLink(this.f.project) ? null : (this.f.project ?? null);
+        const updateProject = this.projectPicked || nextProject !== prevProject;
         await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
           ensureCanonicalFm(fm);   // handgeschriebene Notiz beim ersten Editieren kanonisieren
           const set = (k: string, v: unknown) => {
@@ -685,8 +703,8 @@ export class TaskModal extends Modal {
           set("duration", this.f.duration ?? null);
           set("recurrence", this.f.recurrence);
           set("recur_basis", this.f.recurrence && this.f.recurBasis === "done" ? "done" : null);
-          if (this.projectPicked || this.f.project !== this.existing?.project) {
-            set("project", this.f.project ? projectWikiLink(this.f.project) : null);
+          if (updateProject) {
+            set("project", nextProject ? projectWikiLink(nextProject) : null);
           }
           set("parent", this.f.parent ? "[[" + this.f.parent + "]]" : null);
           set(labelKey(), this.f.labels);   // Feldname konfigurierbar (s. fieldNames.ts)
@@ -697,6 +715,14 @@ export class TaskModal extends Modal {
         // Dateiname bleibt der Slug (kein Umbenennen, sonst brechen Eltern-Links; keine
         // Längenbegrenzung). Notizen mit eigener Struktur behalten so ihren Body.
         if (title !== this.existing.title) await setTaskTitle(this.app, file, title);
+        if (updateProject && !this.editScope.target) {
+          try {
+            const nextPath = await moveTaskNoteToProject(this.app, this.plugin.settings, file, nextProject);
+            this.existing = { ...this.existing, path: nextPath, project: nextProject };
+          } catch {
+            // Notice already shown by moveTaskNoteToProject; keep saved edits intact.
+          }
+        }
       }
     } else {
       const file = await createTaskNote(this.app, this.plugin.settings, { ...this.f, title, parent: this.f.parent ?? this.opts.parent ?? null }, this.editScope.target)

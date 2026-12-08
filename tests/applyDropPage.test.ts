@@ -10,12 +10,12 @@ import type BeautyTasksPlugin from "../src/main";
 // blieb aber drüben und war nirgends zu sehen.
 
 /** Aufzeichnendes Plugin-Double: hält fest, WAS geschrieben würde. */
-function fakePlugin() {
+function fakePlugin(movedPath?: string) {
   const calls: string[] = [];
   const plugin = {
-    setTaskProject: (_t: Task, project: string | null) => {
+    setTaskProject: (t: Task, project: string | null) => {
       calls.push("project=" + (project ?? "(kein)"));
-      return Promise.resolve();
+      return Promise.resolve(movedPath ?? t.path);
     },
     swapTaskLabel: (_t: Task, remove: string | null, add: string | null) => {
       calls.push("label+" + add + " -" + (remove ?? "(nichts)"));
@@ -48,6 +48,14 @@ describe("applyDropPage – Projektseiten", () => {
 
   it("aus dem Eingang in ein Projekt: verschiebt", async () => {
     expect(await run(task(null), { project: "Projekte/B.md" })).toEqual(["project=Projekte/B.md"]);
+  });
+
+  it("gibt den neuen Pfad zurück, wenn die Aufgaben-Notiz mitverschoben wurde", async () => {
+    const { plugin, calls } = fakePlugin("Projekte/B/Tasks/Umzug planen.md");
+    const moved = await applyDropPage(plugin, task("Projekte/A.md"), { project: "Projekte/B.md" });
+    expect(calls).toEqual(["project=Projekte/B.md"]);
+    expect(moved.path).toBe("Projekte/B/Tasks/Umzug planen.md");
+    expect(moved.project).toBe("Projekte/B.md");
   });
 });
 

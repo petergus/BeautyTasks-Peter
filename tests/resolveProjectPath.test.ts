@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { App, TFile } from "obsidian";
-import { resolveProjectPath, isProjectType, projectLabel, setProjectNaming } from "../src/taskService";
+import { resolveProjectPath, isProjectType, projectLabel, setProjectNaming, allProjItems } from "../src/taskService";
 import { noteScanChanged, noteScanGone } from "../src/scanCache";
 
 const source = "First/Tasks/Some task.md";
@@ -55,15 +55,32 @@ describe("project identity and display names", () => {
 
     a.frontmatter.title = ["invalid"];
     noteScanChanged(app, a);
-    expect(projectLabel(app, a.path)).toBe("PROJECT");
-    expect(projectLabel(app, b.path)).toBe("Shared");
+    expect(projectLabel(app, a.path, true)).toBe("First");
+    expect(projectLabel(app, b.path, true)).toBe("Shared");
+    expect(projectLabel(app, "Projects/Abos.md", true)).toBe("Abos");
 
     setProjectNaming(app, { projectNameMode: "folder", projectNameProperty: "title" });
-    expect(projectLabel(app, a.path)).toBe("First");
+    expect(projectLabel(app, a.path, true)).toBe("First");
+    expect(projectLabel(app, b.path, true)).toBe("Second");
     a.path = "Renamed/PROJECT.md";
     noteScanGone("First");
     expect(projectLabel(app, a.path)).toBe("Renamed");
     expect(resolveProjectPath(app, "[[Renamed/PROJECT.md]]", source)).toBe(a.path);
+  });
+
+  it("excludes project notes inside excludeFolders including ./ prefixes", () => {
+    const { app, a, b } = fixture();
+    const deleted = note("delete/OldProject.md", { type: "project", title: "Deleted" });
+    (app.vault.getMarkdownFiles() as TFile[]).push(deleted);
+    setProjectNaming(app, {
+      projectNameMode: "filename",
+      projectNameProperty: "title",
+      excludeFolders: ["./delete"],
+    });
+    const paths = allProjItems(app).map((item) => item.path);
+    expect(paths).toContain(a.path);
+    expect(paths).toContain(b.path);
+    expect(paths).not.toContain(deleted.path);
   });
 });
 

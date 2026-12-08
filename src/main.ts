@@ -16,7 +16,7 @@ import { PageRef, pageInfo, samePage } from "./pageCtx";
 import { activePlanTabs, pageNoteFile, openDailyNote, forceListLeft, NOTE_ICON, DAILY_ICON } from "./planTabs";
 import { TaskModal } from "./taskModal";
 import { QuickAddModal } from "./quickAddModal";
-import { createTaskNote, transitionStamps, createProjectNote, setProjectType, setProjectArchived, setNavHidden, setProjectColor, setProjectDescription, renameProjectNote, deleteProjectNote, normalizeLabel, listManaged, allProjItems, listProjectsAndAreas, ensureCanonicalFm, setProjectNaming, projectItem, rememberCreatedProject, projectWikiLink, projectLinkTarget, isUnderFolder, INBOX_KEY, inboxNotePath, isInboxName, ProjItem, baseName, DuplicateOpts, ChildSource } from "./taskService";
+import { createTaskNote, moveTaskNoteToProject, resolveTaskDestination, transitionStamps, createProjectNote, setProjectType, setProjectArchived, setNavHidden, setProjectColor, setProjectDescription, renameProjectNote, deleteProjectNote, normalizeLabel, listManaged, allProjItems, listProjectsAndAreas, ensureCanonicalFm, setProjectNaming, projectItem, rememberCreatedProject, projectWikiLink, projectLinkTarget, isUnderFolder, isInboxLink, INBOX_KEY, inboxNotePath, isInboxName, ProjItem, baseName, DuplicateOpts, ChildSource } from "./taskService";
 import { splitContent, isDocumentBody, hasOwnContent, ensureNoteLinkLog, writeDescription, writeLog, parseDetailLog, nowLogTs, LOG_HEADING } from "./detailLog";
 import { titleKey, fmTitle, firstH1, findH1Line, findH1LineInBody, titleToStore, dropHeadingLine } from "./taskTitle";
 import { FieldId, fieldKey, initFieldNames, allFieldNames, isTypeRenameTarget, labelKey } from "./fieldNames";
@@ -2337,13 +2337,28 @@ export default class BeautyTasksPlugin extends Plugin {
     }
   }
 
-  async setTaskProject(task: Task, project: string | null): Promise<void> {
+  async setTaskProject(task: Task, project: string | null): Promise<string> {
     const f = this.app.vault.getAbstractFileByPath(task.path);
-    if (!(f instanceof TFile)) return;
+    if (!(f instanceof TFile)) return task.path;
+    const assigned = isInboxLink(project) ? null : project;
+    let nextProject = assigned;
+    if (this.settings.taskStorageMode !== "global") {
+      try {
+        nextProject = resolveTaskDestination(this.app, this.settings, assigned).project;
+      } catch (error) {
+        new Notice(t("err_task_move", error instanceof Error ? error.message : String(error)));
+        return f.path;
+      }
+    }
     await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => {
       this.ensureCanonical(fm);
-      fm.project = project ? projectWikiLink(project) : null;
+      fm.project = nextProject ? projectWikiLink(nextProject) : null;
     });
+    try {
+      return await moveTaskNoteToProject(this.app, this.settings, f, nextProject);
+    } catch {
+      return f.path;
+    }
   }
   async setTaskStatus(task: Task, status: TaskStatus): Promise<void> {
     if (task.status === status) return;

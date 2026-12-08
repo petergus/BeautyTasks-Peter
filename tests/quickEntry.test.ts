@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
-import { parseQuickEntry } from "../src/quickEntry";
+import { extractLiteralTokens, parseQuickEntry } from "../src/quickEntry";
 
 // „Heute" ist im Parser an die Systemzeit gebunden -> für deterministische Datums-Tests
 // auf einen festen Montag (2026-06-15) einfrieren.
@@ -53,9 +53,24 @@ describe("parseQuickEntry – Datumsphrasen (DE/EN)", () => {
     expect(parseQuickEntry("heute anrufen").faellig).toBe("2026-06-15");
     expect(parseQuickEntry("call today").faellig).toBe("2026-06-15");
   });
-  it("morgen / tomorrow", () => {
+  it("morgen / tomorrow / tom", () => {
     expect(parseQuickEntry("morgen abgeben").faellig).toBe("2026-06-16");
     expect(parseQuickEntry("submit tomorrow").faellig).toBe("2026-06-16");
+    expect(parseQuickEntry("Call mom tom").faellig).toBe("2026-06-16");
+    expect(parseQuickEntry("Call mom tom").title).toBe("Call mom");
+    expect(parseQuickEntry("TOM meeting").faellig).toBe("2026-06-16");
+    expect(parseQuickEntry("TOM meeting").title).toBe("meeting");
+    const tomTime = parseQuickEntry("Call mom tom at 3pm");
+    expect(tomTime.faellig).toBe("2026-06-16");
+    expect(tomTime.time).toBe("15:00");
+    expect(tomTime.title).toBe("Call mom");
+  });
+  it("verwechselt tom nicht mit Namen oder Teilwörtern", () => {
+    for (const raw of ["Tom's car", "Tom’s car", "buy tomatoes", "bottom line", "atom"]) {
+      const r = parseQuickEntry(raw);
+      expect(r.faellig, raw).toBe("");
+      expect(r.title, raw).toBe(raw);
+    }
   });
   it("übermorgen / day after tomorrow", () => {
     expect(parseQuickEntry("übermorgen test").faellig).toBe("2026-06-17");
@@ -102,9 +117,22 @@ describe("parseQuickEntry – Uhrzeit", () => {
     expect(parseQuickEntry("Anruf um 9 uhr").time).toBe("09:00");
     expect(parseQuickEntry("Termin 8 uhr").time).toBe("08:00");
   });
-  it("erkennt englisches am/pm", () => {
+  it("erkennt englisches am/pm (mit und ohne at/@)", () => {
     expect(parseQuickEntry("call 7pm").time).toBe("19:00");
     expect(parseQuickEntry("call 7:30 am").time).toBe("07:30");
+    const r = parseQuickEntry("Call Bob tomorrow at 3pm");
+    expect(r.faellig).toBe("2026-06-16");
+    expect(r.time).toBe("15:00");
+    expect(r.title).toBe("Call Bob");
+    expect(parseQuickEntry("Call Bob at 3:30pm")).toMatchObject({ time: "15:30", title: "Call Bob" });
+    expect(parseQuickEntry("Call Bob at 3:30 pm")).toMatchObject({ time: "15:30", title: "Call Bob" });
+    expect(parseQuickEntry("Call Bob @3pm")).toMatchObject({ time: "15:00", title: "Call Bob" });
+    expect(parseQuickEntry("Call Bob at 12pm")).toMatchObject({ time: "12:00", title: "Call Bob" });
+    expect(parseQuickEntry("Call Bob at 12am")).toMatchObject({ time: "00:00", title: "Call Bob" });
+  });
+  it("weist ungültige 12h-Uhrzeiten ab", () => {
+    expect(parseQuickEntry("Call Bob at 13pm")).toMatchObject({ time: "", title: "Call Bob at 13pm" });
+    expect(parseQuickEntry("Call Bob 0pm")).toMatchObject({ time: "", title: "Call Bob 0pm" });
   });
   it("erkennt die deutsche Punkt-Schreibweise mit um", () => {
     expect(parseQuickEntry("Termin um 20.15").time).toBe("20:15");
@@ -273,5 +301,15 @@ describe("parseQuickEntry – kombiniert (Original-Eingabe)", () => {
     expect(r.tags).toEqual(["wichtig"]);
     expect(r.priority).toBe("highest");
     expect(r.title).toBe("Zahnarzt");
+  });
+});
+
+describe("extractLiteralTokens", () => {
+  it("ermittelt wörtliche Token aus bestehenden Aufgabentiteln", () => {
+    expect(extractLiteralTokens("Buy milk")).toEqual([]);
+    expect(extractLiteralTokens("Talk to Tom")).toEqual(["Tom"]);
+    expect(extractLiteralTokens("every monday standup")).toEqual(["every monday"]);
+    expect(extractLiteralTokens("heute heute anrufen")).toEqual(["heute", "heute"]);
+    expect(extractLiteralTokens("Bericht #wichtig p1 @Work", ["Work"])).toEqual(["#wichtig", "@Work", "p1"]);
   });
 });

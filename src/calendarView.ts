@@ -797,8 +797,8 @@ function dropTarget(el: HTMLElement, plugin: BeautyTasksPlugin,
     // KEIN redraw() hier: die Schreibvorgänge melden sich über den Index, der die Views ohnehin
     // neu zeichnet. Ein zusätzlicher Aufruf hieße ZWEI vollständige Neuzeichnungen – im Profil
     // ~330 ms Einfrieren nach dem Loslassen statt ~210 ms.
-    void applyDropPage(plugin, task, page).then(() => {
-      if (dateChanged) return plugin.setTaskDate(task, "due", next);
+    void applyDropPage(plugin, task, page).then((moved) => {
+      if (dateChanged) return plugin.setTaskDate(moved, "due", next);
     });
   });
 }

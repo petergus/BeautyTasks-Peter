@@ -113,6 +113,8 @@ export class QuickAddModal extends Modal {
     this.f.title = next;
     this.input.value = next;
     this.f.recurrence = null;
+    this.nl.recurSrc = "";
+    this.nl.prevRecurrence = null;
     this.parse();
     return true;
   }
@@ -126,6 +128,11 @@ export class QuickAddModal extends Modal {
     // (der escapte Text setzt nichts mehr). KEIN pinDue: das Escape im Titel IST der Zustand,
     // ein spaeter getipptes „uebermorgen" soll wieder erkannt werden.
     this.f.due = null; this.f.dueTime = null; this.f.duration = null;
+    this.nl.dueFromTitle = false;
+    this.nl.dueSrc = "";
+    this.nl.timeSrc = "";
+    this.nl.prevDue = null;
+    this.nl.prevDueTime = null;
     this.parse();
     return true;
   }
@@ -143,11 +150,18 @@ export class QuickAddModal extends Modal {
       iconsOnly: true,         // leere Chips stets nur Icon
       applyStatus: (s) => { this.f.status = s; this.renderChips(); },
       // Manuell gesetzt/geleert: der Titel besitzt das Datum ab jetzt nicht mehr.
-      pinDue: () => { this.duePinned = true; this.nl.dueSrc = ""; this.nl.timeSrc = ""; },
+      pinDue: () => {
+        this.duePinned = true;
+        this.nl.dueFromTitle = false;
+        this.nl.dueSrc = "";
+        this.nl.timeSrc = "";
+        this.nl.prevDue = null;
+        this.nl.prevDueTime = null;
+      },
       unparseDue: () => this.unparseDue(),
       unparseRecur: () => this.unparseRecur(),
       resetParsedLabels: () => { this.nl.labels = []; },
-      onParentPicked: (proj) => { if (proj) { this.f.project = proj; this.nl.project = null; this.renderProjekt(); } },
+      onParentPicked: (proj) => { if (proj) { this.f.project = proj; this.nl.project = null; this.nl.prevProject = null; this.renderProjekt(); } },
       // Details in der Schnelleingabe hat keinen Inline-Log -> öffnet den vollen Editor mit
       // aufgeklapptem Detailbereich (Schnelleingabe bleibt eine reine Ein-Zeilen-Erfassung).
       toggleDetails: () => this.openInFull(true),
@@ -211,7 +225,7 @@ export class QuickAddModal extends Modal {
     openPopover(anchor, (pop, close) => {
       pop.addClass("bt-picker");
       const { bereiche, projekte } = listProjectsAndAreas(this.app);
-      const pick = (name: string | null) => { this.f.project = name; this.nl.project = null; this.renderProjekt(); close(); };
+      const pick = (name: string | null) => { this.f.project = name; this.nl.project = null; this.nl.prevProject = null; this.renderProjekt(); close(); };
       // Eingang = kein Projekt (Auswahl leert das Projekt-Feld).
       popRow(pop, "inbox", t("nav_inbox"), () => pick(null), isInboxLink(this.f.project));
       const group = (title: string, items: { path: string; icon: string; color: string | null }[]) => {

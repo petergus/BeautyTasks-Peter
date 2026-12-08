@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { applyQuickEntry, emptyQuickEntryState, QuickEntryFields, QuickEntryOptions, QuickEntryState } from "../src/quickEntry";
+import { applyQuickEntry, emptyQuickEntryState, extractLiteralTokens, QuickEntryFields, QuickEntryOptions, QuickEntryState } from "../src/quickEntry";
 
 // Keine Fake-Timer noetig: `today` ist der Bezugspunkt fuer alles – auch „morgen" im Text rechnet
 // dagegen, nicht gegen die Systemuhr. HEUTE ist ein Montag (fuer Wochentagsphrasen).
@@ -203,6 +203,70 @@ describe("applyQuickEntry – @Projekt", () => {
   it("erkennt ohne Projektliste kein @Projekt", () => {
     const r = run("Readme @BeautyTasks");
     expect(r.fields.project).toBeNull();
+  });
+});
+
+describe("applyQuickEntry – Priorität", () => {
+  it("nimmt eine getippte Priorität beim Backspacen auf den Vorwert zurück", () => {
+    const first = applyQuickEntry("Fix bug p1", fields(), emptyQuickEntryState(), opts());
+    expect(first.fields.priority).toBe("highest");
+    expect(first.title).toBe("Fix bug");
+    const second = applyQuickEntry("Fix bug", first.fields, first.state, opts());
+    expect(second.fields.priority).toBe("normal");
+  });
+
+  it("stellt eine vorherige Priorität wieder her, wenn p1 wieder gelöscht wird", () => {
+    const first = applyQuickEntry("Fix bug p1", fields({ priority: "high" }), emptyQuickEntryState(), opts());
+    expect(first.fields.priority).toBe("highest");
+    const second = applyQuickEntry("Fix bug", first.fields, first.state, opts());
+    expect(second.fields.priority).toBe("high");
+  });
+
+  it("behält eine manuell am Chip geänderte Priorität, wenn p1 danach gelöscht wird", () => {
+    const first = applyQuickEntry("Fix bug p1", fields(), emptyQuickEntryState(), opts());
+    expect(first.fields.priority).toBe("highest");
+    const second = applyQuickEntry("Fix bug", { ...first.fields, priority: "medium" }, first.state, opts());
+    expect(second.fields.priority).toBe("medium");
+  });
+});
+
+describe("applyQuickEntry – bestehende Aufgabe mit ignoreTokens", () => {
+  const [y, mo, d] = HEUTE.split("-").map(Number);
+  const todayDate = new Date(y, mo - 1, d);
+
+  it.each([
+    "Talk to Tom",
+    "heute gehe ich duschen",
+    "Bericht #wichtig p1",
+  ])("lässt gespeicherten Titel %s beim Öffnen unberührt", (saved) => {
+    const ignoreTokens = extractLiteralTokens(saved, [], todayDate);
+    const r = run(saved, { o: { ignoreTokens } });
+    expect(r.title).toBe(saved);
+    expect(r.fields.due).toBeNull();
+    expect(r.fields.priority).toBe("normal");
+    expect(r.fields.labels).toEqual([]);
+  });
+
+  it("erkennt neu angehängte Auslöser trotz geschütztem Bestandstitel", () => {
+    const saved = "Talk to Tom";
+    const ignoreTokens = extractLiteralTokens(saved, [], todayDate);
+    const r = run(saved + " tom at 3pm p1", { o: { ignoreTokens } });
+    expect(r.title).toBe("Talk to Tom");
+    expect(r.fields.due).toBe(MORGEN);
+    expect(r.fields.dueTime).toBe("15:00");
+    expect(r.fields.priority).toBe("highest");
+  });
+
+  it("stellt beim Backspacen bestehendes Datum und Uhrzeit wieder her", () => {
+    const saved = "Talk to Tom";
+    const ignoreTokens = extractLiteralTokens(saved, [], todayDate);
+    const existing = fields({ due: "2026-12-24", dueTime: "09:00" });
+    const typed = applyQuickEntry(saved + " tom at 3pm", existing, emptyQuickEntryState(), opts({ ignoreTokens }));
+    expect(typed.fields.due).toBe(MORGEN);
+    expect(typed.fields.dueTime).toBe("15:00");
+    const reverted = applyQuickEntry(saved, typed.fields, typed.state, opts({ ignoreTokens }));
+    expect(reverted.fields.due).toBe("2026-12-24");
+    expect(reverted.fields.dueTime).toBe("09:00");
   });
 });
 

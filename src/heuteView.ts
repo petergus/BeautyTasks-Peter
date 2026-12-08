@@ -1056,11 +1056,12 @@ function setupColumnDnd(colEl: HTMLElement, col: BoardColumn, plugin: BeautyTask
     // wäre auf diesem Board nicht zu sehen (s. applyDropPage).
     // Alles nacheinander und abgewartet: zwei processFrontMatter auf dieselbe Datei dürfen sich
     // nicht überholen, sonst geht einer der beiden Schreibvorgänge verloren.
-    void applyDropPage(plugin, task, page).then(async () => {
+    void applyDropPage(plugin, task, page).then(async (moved) => {
       if (before !== undefined) {
-        await plugin.moveTaskBefore(task, before ? plugin.index.get(before) ?? null : null);
+        const beforePath = before === task.path ? moved.path : before;
+        await plugin.moveTaskBefore(moved, beforePath ? plugin.index.get(beforePath) ?? null : null);
       }
-      col.onDrop?.(task, fromCol ?? "");
+      col.onDrop?.(moved, fromCol ?? "");
     });
   });
 }

@@ -67,7 +67,7 @@ export function isUnderFolder(path: string, folder: string): boolean {
  * Notiz wäre in `TaskIndex.parse`, der heissesten Schleife des Plugins, reine Verschwendung.
  */
 export function folderPrefix(folder: string | null | undefined): string {
-  const dir = normalizePath(folder ?? "").replace(/\/+$/, "").trim();
+  const dir = normalizePath((folder ?? "").trim()).replace(/^(?:\.\/)+/, "").replace(/\/+$/, "").trim();
   return !dir || dir === "." ? "" : dir;
 }
 
@@ -303,6 +303,57 @@ export async function writeNewTaskFile(
   }
 }
 
+/** Move an existing task note into the target project's configured folder (or inbox folder when
+ *  unassigned). No-op in global mode, for templates, or when the note is already in that folder. */
+export async function moveTaskNoteToProject(
+  app: App, settings: BeautyTasksSettings, file: TFile, project: string | null | undefined, target?: NoteTarget,
+): Promise<string> {
+  if (target || settings.taskStorageMode === "global" || isUnderFolder(file.path, settings.templatesFolder)) {
+    return file.path;
+  }
+  try {
+    const dest = resolveTaskDestination(app, settings, project);
+    const slash = file.path.lastIndexOf("/");
+    const currentFolder = slash >= 0 ? file.path.slice(0, slash) : "";
+    if (currentFolder === dest.folder) return file.path;
+
+    await ensureTaskFolder(app, dest.folder);
+    const fileName = slash >= 0 ? file.path.slice(slash + 1) : file.path;
+    const dot = fileName.lastIndexOf(".");
+    const ext = file.extension || (dot > 0 ? fileName.slice(dot + 1) : "md");
+    const stem = file.basename || (dot > 0 ? fileName.slice(0, dot) : fileName);
+    const targetFolder = dest.folder
+      ? app.vault.getAbstractFileByPath(dest.folder)
+      : (typeof app.vault.getRoot === "function" ? app.vault.getRoot() : null);
+    const hasCollision = (candidatePath: string, candidateName: string): boolean => {
+      const existing = app.vault.getAbstractFileByPath(candidatePath);
+      if (existing && existing !== file) return true;
+      if (targetFolder instanceof TFolder && Array.isArray(targetFolder.children)) {
+        const lower = candidateName.toLowerCase();
+        return targetFolder.children.some((child) => child !== file && child.name?.toLowerCase() === lower);
+      }
+      return false;
+    };
+
+    for (let n = 1; ; n++) {
+      const name = stem + (n === 1 ? "" : " " + n) + "." + ext;
+      const nextPath = dest.folder ? dest.folder + "/" + name : name;
+      if (nextPath === file.path) return file.path;
+      if (hasCollision(nextPath, name)) continue;
+      try {
+        await app.fileManager.renameFile(file, nextPath);
+        return nextPath;
+      } catch (error) {
+        // Retry only if another note claimed the slot; keep other failures visible.
+        if (!hasCollision(nextPath, name)) throw error;
+      }
+    }
+  } catch (error) {
+    new Notice(t("err_task_move", error instanceof Error ? error.message : String(error)));
+    throw error;
+  }
+}
+
 /** Neue Aufgaben-Notiz anlegen (kollisionssicherer Dateiname). */
 export async function createTaskNote(app: App, settings: BeautyTasksSettings, f: TaskFields, target?: NoteTarget): Promise<TFile> {
   const status = f.status ?? firstOpenStatus();
@@ -482,7 +533,9 @@ export const isInboxLink = (project: string | null | undefined): boolean =>
  *  Der Durchlauf ist gemerkt (s. ScanCache): Er geht über JEDE Notiz des Vaults, liefert aber
  *  solange dasselbe, bis sich eine Projekt-/Bereichsnotiz ändert. Die Seitenleiste fragt ihn
  *  bei jeder Index-Meldung – bei jedem Häkchen also, wo sich hier nichts geändert haben kann. */
-type ProjectNaming = Pick<BeautyTasksSettings, "projectNameMode" | "projectNameProperty">;
+type ProjectNaming = Pick<BeautyTasksSettings, "projectNameMode" | "projectNameProperty"> & {
+  excludeFolders?: readonly string[];
+};
 const projectNaming = new WeakMap<App, ProjectNaming>();
 
 export function setProjectNaming(app: App, settings: ProjectNaming): void {
@@ -490,9 +543,19 @@ export function setProjectNaming(app: App, settings: ProjectNaming): void {
   projScan.clear();
 }
 
+export function excludedFolderPrefixes(app: App): string[] {
+  return (projectNaming.get(app)?.excludeFolders ?? []).map(folderPrefix).filter(Boolean);
+}
+
 export function projectName(file: TFile, fm: Record<string, unknown> | undefined, settings?: ProjectNaming): string {
   if (settings?.projectNameMode === "property") {
-    return fmTitle(fm?.[settings.projectNameProperty]) ?? file.basename;
+    const title = fmTitle(fm?.[settings.projectNameProperty]);
+    if (title) return title;
+    if (/^(?:projects?|areas?|index)$/i.test(file.basename)) {
+      const segments = file.path.split("/");
+      return segments[segments.length - 2] ?? file.basename;
+    }
+    return file.basename;
   }
   if (settings?.projectNameMode === "folder") {
     const segments = file.path.split("/");
@@ -508,15 +571,18 @@ export function rememberCreatedProject(file: TFile, type: ProjItem["type"]): voi
   projScan.clear();
 }
 
-const projScan = new ScanCache<ProjItem>(isProjectType, (app) =>
-  app.vault.getMarkdownFiles().flatMap((f) => {
+const projScan = new ScanCache<ProjItem>(isProjectType, (app) => {
+  const settings = projectNaming.get(app);
+  const exclude = excludedFolderPrefixes(app);
+  return app.vault.getMarkdownFiles().flatMap((f) => {
+    if (exclude.some((prefix) => isUnderPrefix(f.path, prefix))) return [];
     const fm = app.metadataCache.getFileCache(f)?.frontmatter;
     if (fm) pendingProjectTypes.delete(f);
     const ty: unknown = fm ? fm[fieldKey("type")] : pendingProjectTypes.get(f);
     const type: "project" | "area" | null = ty === "area" ? "area" : ty === "project" ? "project" : null;
     if (!type) return [];
     return [{
-      name: projectName(f, fm, projectNaming.get(app)), path: f.path, type,
+      name: projectName(f, fm, settings), path: f.path, type,
       // Bereiche immer circle-small (per CSS gefüllt), unabhängig vom icon-Frontmatter.
       // Projekte: eigenes icon-Frontmatter respektieren, sonst Default „folder".
       icon: type === "area" ? "circle-small" : (typeof fm?.icon === "string" && fm.icon ? fm.icon : "folder"),
@@ -524,7 +590,8 @@ const projScan = new ScanCache<ProjItem>(isProjectType, (app) =>
       description: typeof fm?.description === "string" ? fm.description : "",
       hidden: !!fm?.nav_hidden, archived: fm?.status === "archived",
     }];
-  }));
+  });
+});
 
 interface ProjectCatalog {
   items: ProjItem[];
@@ -567,8 +634,7 @@ export function projectLabel(app: App, path: string | null | undefined, disambig
   const item = projectItem(app, path);
   if (!item) return projectDisplayName(baseName(path));
   const catalog = projectCatalog(app);
-  const duplicate = (catalog.nameCounts.get(item.name.toLowerCase()) ?? 0) > 1
-    || (catalog.basenames.get(basenameKey(path))?.length ?? 0) > 1;
+  const duplicate = (catalog.nameCounts.get(item.name.toLowerCase()) ?? 0) > 1;
   return disambiguate && duplicate ? item.name + " (" + path + ")" : item.name;
 }
 

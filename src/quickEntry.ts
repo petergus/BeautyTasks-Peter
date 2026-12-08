@@ -63,7 +63,7 @@ const L = "[A-Za-zÄÖÜäöüß]";
 // bleiben stabil; der konsumierte Grenz-Char wird beim Strippen ohnehin zu Leerraum.
 // Platzhalter (PUA, siehe mask()) sind hier ausgenommen: die führende Grenze wird mitkonsumiert
 // und beim Strippen gelöscht – sie würde sonst direkt anschließenden Wörtern den Schutz nehmen.
-const re = (body: string) => new RegExp("(?:^|[^A-Za-zÄÖÜäöüß\\uE000-\\uF8FF])" + body + "(?!" + L + ")", "i");
+const re = (body: string) => new RegExp("(?:^|[^A-Za-zÄÖÜäöüß\\uE000-\\uF8FF])(?:" + body + ")(?!" + L + ")", "i");
 
 // ── Wörtlicher Text (`\wort`, "phrase") ──
 // Beides wird vor der ersten Regel durch je EIN Zeichen aus der Private Use Area ersetzt. Das
@@ -110,7 +110,75 @@ const recurRule = (n: number, unit: string): string => "FREQ=" + FREQ[unit] + (n
 export interface QuickEntry {
   title: string; faellig: string; time: string; tags: string[]; priority: Priority | null; project: string | null;
   recurrence: string | null;
-  faelligSrc: string; timeSrc: string; recurSrc: string;
+  faelligSrc: string; timeSrc: string; recurSrc: string; prioritySrc: string; projectSrc: string;
+}
+
+/** Maskiert (oder ersetzt) genau EIN Vorkommen eines erkannten Tokens unter Beachtung seiner
+ *  ursprünglichen Wortgrenzen – bevorzugt exakt (Groß-/Kleinschreibung), sonst case-insensitiv. */
+function maskOneToken(text: string, tok: string, repl: (hit: string) => string): { text: string; matched: boolean } {
+  const trimmed = tok.trim();
+  if (!trimmed) return { text, matched: false };
+  const body = trimmed.split(/\s+/).map(rxEsc).join("\\s+");
+  const boundaryL = trimmed.startsWith("#") || trimmed.startsWith("@")
+    ? "(^|\\s)"
+    : "(^|[^\\p{L}\\p{N}\\uE000-\\uF8FF])";
+  const boundaryR = trimmed.startsWith("#")
+    ? "(?![\\p{L}\\p{N}_/-])"
+    : "(?![\\p{L}\\p{N}_])";
+  const pat = `${boundaryL}(${body})${boundaryR}`;
+  for (const flags of ["u", "iu"]) {
+    const rx = new RegExp(pat, flags);
+    if (rx.test(text)) {
+      return {
+        matched: true,
+        text: text.replace(rx, (_m, pre: string, hit: string) => pre + repl(hit)),
+      };
+    }
+  }
+  return { text, matched: false };
+}
+
+/** Ermittelt alle Token im gespeicherten Titel einer bestehenden Aufgabe, die beim Bearbeiten
+ *  wörtlich bleiben sollen (ohne neu angehängte Auslöser am Ende zu blockieren). */
+export function extractLiteralTokens(raw: string, projects: string[] | Record<string, string> = [], now: Date = new Date(),
+                                     chronos: Chrono[] = chronoFallback()): string[] {
+  const tokens: string[] = [];
+  let work = " " + (raw || "") + " ";
+  work = work.replace(MASK, (_m, ws: string | undefined, word: string | undefined, q1: string, inner: string, q2: string) =>
+    word !== undefined ? ws + "\uE000" : q1 + "\uE000" + q2);
+  for (let i = 0; i < 32; i++) {
+    const p = parseQuickEntry(raw, projects, now, chronos, tokens);
+    const candidates = [
+      ...p.tags.map((tag) => "#" + tag),
+      p.projectSrc,
+      p.recurSrc,
+      p.timeSrc,
+      p.faelligSrc,
+      p.prioritySrc,
+    ].filter(Boolean);
+    if (!candidates.length) break;
+    let added = false;
+    for (const c of candidates) {
+      if (c.startsWith("#")) {
+        while (true) {
+          const res = maskOneToken(work, c, () => "\uE000");
+          if (!res.matched) break;
+          work = res.text;
+          tokens.push(c);
+          added = true;
+        }
+      } else {
+        const res = maskOneToken(work, c, () => "\uE000");
+        if (res.matched) {
+          work = res.text;
+          tokens.push(c);
+          added = true;
+        }
+      }
+    }
+    if (!added) break;
+  }
+  return tokens;
 }
 
 // `projects` = bekannte Projekt-/Bereichsnamen. Nur damit wird @Projekt erkannt (Zuordnung nur
@@ -120,7 +188,7 @@ export interface QuickEntry {
 // `chronos` = Rückfall-Parser für Sprachen, die die Regeln hier nicht können. Für de/en/tr leer,
 // dort ändert sich nichts. Hereingereicht statt intern geholt -> ohne Locale-Zustand testbar.
 export function parseQuickEntry(raw: string, projects: string[] | Record<string, string> = [], now: Date = new Date(),
-                                chronos: Chrono[] = chronoFallback()): QuickEntry {
+                                chronos: Chrono[] = chronoFallback(), ignoreTokens: string[] = []): QuickEntry {
   let text = " " + (raw || "") + " ";
 
   // Wörtlichen Text ausblenden – muss VOR jeder Regel laufen (auch vor den Labels, damit
@@ -130,6 +198,9 @@ export function parseQuickEntry(raw: string, projects: string[] | Record<string,
   const unmask = (s: string): string => s.replace(PUA, (c) => lits[c.charCodeAt(0) - 0xE000] ?? c);
   text = text.replace(MASK, (_m, ws: string | undefined, word: string | undefined, q1: string, inner: string, q2: string) =>
     word !== undefined ? ws + lit(word) : q1 + lit(inner) + q2);
+  for (const tok of ignoreTokens) {
+    text = maskOneToken(text, tok, lit).text;
+  }
 
   // Inline-#Labels sammeln + strippen.
   const tags: string[] = [];
@@ -139,7 +210,7 @@ export function parseQuickEntry(raw: string, projects: string[] | Record<string,
 
   // Inline-@Projekt: NUR bestehende Projekte/Bereiche. Längster Name zuerst, damit „Home Server"
   // vor „Home" trifft; @ + Ziffer (Uhrzeit) matcht hier nicht, weil nur echte Namen alterniert werden.
-  let project: string | null = null;
+  let project: string | null = null, projectSrc = "";
   const known = (Array.isArray(projects) ? projects : Object.keys(projects)).filter(Boolean);
   if (known.length) {
     const alt = [...known].sort((a, b) => b.length - a.length).map(rxEsc).join("|");
@@ -147,6 +218,7 @@ export function parseQuickEntry(raw: string, projects: string[] | Record<string,
     if (m) {
       const name = known.find((p) => p.toLowerCase() === m[1].toLowerCase()) ?? m[1];
       project = Array.isArray(projects) ? name : projects[name];
+      projectSrc = m[0].trim();
       text = text.replace(m[0], " ");
     }
   }
@@ -270,6 +342,15 @@ export function parseQuickEntry(raw: string, projects: string[] | Record<string,
     const t = fn(m);
     if (t) { time = t; timeSrc = trigger(m[0]); text = text.replace(m[0], " "); }
   };
+  // Englisches am/pm – mit oder ohne „at"/„um"/„@" davor („at 3pm", „at 3:30 pm", „7pm").
+  // VOR der 24h-Regel: sonst greift „at 3:30" aus „at 3:30pm" als 03:30 und lässt „pm" im Titel.
+  grabTime(/(?:^|\s)(?:(?:um|at|@)\s*)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?![a-z])/i, (m) => {
+    const rawH = +m[1];
+    if (rawH < 1 || rawH > 12) return null;
+    let h = rawH % 12;
+    if (m[3].toLowerCase() === "pm") h += 12;
+    return hm(h, m[2] ? +m[2] : 0);
+  });
   // „um 20:15" und „um 20.15" (deutsche Schreibweise). Der Schluss-Guard laesst „um 20.10.2026"
   // in Ruhe – das ist ein Datum, keine Uhrzeit.
   grabTime(/(?:^|\s)(?:um|at|@)\s*(\d{1,2})[.:](\d{2})(?:\s*uhr)?(?!\.?\d)/i, (m) => hm(+m[1], +m[2]));
@@ -286,7 +367,7 @@ export function parseQuickEntry(raw: string, projects: string[] | Record<string,
   };
   grab(re("heute|today"), () => today);
   grab(re("übermorgen|day\\s+after\\s+tomorrow"), () => addDays(today, 2));
-  grab(re("morgen|tomorrow"), () => addDays(today, 1));
+  grab(re("morgen|tomorrow|tom(?!['’])"), () => addDays(today, 1));
   grab(re("in\\s+(\\d+)\\s+(?:tagen|days?)"), (m) => addDays(today, parseInt(m[1], 10)));
   grab(re("(?:nächste[nr]?\\s+woche|next\\s+week)"), () => nextWeekday(today, 1));
   grab(re("(?:am|nächste[nr]?|diesen|kommende[nr]?|on|next|this|coming)\\s+(" + WDNAMES + ")"),
@@ -318,16 +399,15 @@ export function parseQuickEntry(raw: string, projects: string[] | Record<string,
     const d = new Date(+m[1], +m[2] - 1, +m[3]); return d.getMonth() === +m[2] - 1 ? d : null;
   });
 
-  // Uhrzeit, Teil 2: ohne Vorwort („07:30", „7 uhr", „7pm"). Erster Treffer gewinnt.
-  grabTime(/(?:^|\s)(\d{1,2})(?::(\d{2}))?\s*(am|pm)(?![a-z])/i, (m) => { let h = +m[1] % 12; if (m[3].toLowerCase() === "pm") h += 12; return hm(h, m[2] ? +m[2] : 0); });
+  // Uhrzeit, Teil 2: ohne Vorwort („07:30", „7 uhr"). Erster Treffer gewinnt.
   grabTime(/(?:^|\s)(\d{1,2}):(\d{2})(?!\d)/, (m) => hm(+m[1], +m[2]));
-  grabTime(/(?:^|\s)(?:um|at)\s*(\d{1,2})(?:\s*uhr)?(?![\d:])/i, (m) => hm(+m[1], 0));
+  grabTime(/(?:^|\s)(?:um|at)\s*(\d{1,2})(?:\s*uhr)?(?![\d:a-z])/i, (m) => hm(+m[1], 0));
   grabTime(/(?:^|\s)(\d{1,2})\s*uhr(?!\d)/i, (m) => hm(+m[1], 0));
 
   // Priorität: „p1"–„p4" bzw. „!1"–„!4". p1 = höchste.
-  let priority: Priority | null = null;
+  let priority: Priority | null = null, prioritySrc = "";
   const pm = text.match(/(?:^|\s)[p!]([1-4])(?![\wäöüßÄÖÜ])/i);
-  if (pm) { priority = (["highest", "high", "medium", "normal"] as Priority[])[+pm[1] - 1]; text = text.replace(pm[0], " "); }
+  if (pm) { priority = (["highest", "high", "medium", "normal"] as Priority[])[+pm[1] - 1]; prioritySrc = trigger(pm[0]); text = text.replace(pm[0], " "); }
 
   // Rücktausch NACH dem Kollabieren der Leerzeichen: eigene Formatierung im geschützten Text bleibt.
   // ── Die Regel bestimmt den ersten Termin ──
@@ -341,7 +421,7 @@ export function parseQuickEntry(raw: string, projects: string[] | Record<string,
   // an, die nichts tut.
   if (recurrence) faellig = firstOccurrence(recurrence, faellig || iso(now)) ?? faellig;
 
-  return { title: unmask(text.replace(/\s{2,}/g, " ").trim()), faellig, time, tags: [...new Set(tags)], priority, project, recurrence, faelligSrc, timeSrc, recurSrc };
+  return { title: unmask(text.replace(/\s{2,}/g, " ").trim()), faellig, time, tags: [...new Set(tags)], priority, project, recurrence, faelligSrc, timeSrc, recurSrc, prioritySrc, projectSrc };
 }
 
 // ── Parse-Ergebnis auf die Eingabefelder anwenden ──
@@ -357,8 +437,17 @@ export interface QuickEntryState {
   labels: string[]; project: string | null;
   dueSrc: string; timeSrc: string; recurSrc: string;
   dueFromTitle: boolean;   // f.due stammt aus dem Titel (Datumswort ODER Anker) -> darf zurueck
+  prevProject?: string | null;
+  prevDue?: string | null;
+  prevDueTime?: string | null;
+  priority?: Priority | null;
+  prevPriority?: Priority | null;
+  prevRecurrence?: string | null;
 }
-export const emptyQuickEntryState = (): QuickEntryState => ({ labels: [], project: null, dueSrc: "", timeSrc: "", recurSrc: "", dueFromTitle: false });
+export const emptyQuickEntryState = (): QuickEntryState => ({
+  labels: [], project: null, dueSrc: "", timeSrc: "", recurSrc: "", dueFromTitle: false,
+  prevProject: null, prevDue: null, prevDueTime: null, priority: null, prevPriority: null, prevRecurrence: null,
+});
 
 /** Setzt vor jedes Wort der Auslöser einen Backslash – das ✕ am Datums-Chip tippt ihn also für den
  *  Nutzer. Pro Wort statt Anführungszeichen ums Ganze: die blieben sonst im Titel stehen.
@@ -392,6 +481,7 @@ export interface QuickEntryOptions {
                                     // Bezugspunkt für ALLES: auch „morgen" im Text rechnet dagegen.
   projects?: string[] | Record<string, string>;              // bekannte Projekt-/Bereichsnamen ([] = kein @Projekt-Erkennen)
   defaultProject?: string | null;   // Fallback, wenn ein erkanntes @Projekt wieder entfernt wird
+  ignoreTokens?: string[];          // Token aus dem gespeicherten Titel einer bestehenden Aufgabe (nicht neu parsen)
 }
 
 /** `raw` -> bereinigter Titel + neue Feldwerte + neuer Zustand. Mutiert nichts. */
@@ -401,19 +491,22 @@ export function applyQuickEntry(raw: string, fields: QuickEntryFields, state: Qu
   // Ein Bezugspunkt für den ganzen Aufruf: „morgen" im Text und der Uhrzeit-Default unten rechnen
   // gegen dasselbe Datum. Lokale Mitternacht (nicht Date.parse) – wie iso() im Parser.
   const [y, mo, d] = opts.today.split("-").map(Number);
-  const p = parseQuickEntry(raw, opts.projects ?? [], new Date(y, mo - 1, d));
+  const p = parseQuickEntry(raw, opts.projects ?? [], new Date(y, mo - 1, d), undefined, opts.ignoreTokens);
   const f: QuickEntryFields = { ...fields };
 
   // Was der letzte Lauf AUS DEM TITEL gesetzt hat, gehört dem Titel: verschwindet der Auslöser,
-  // verschwindet der Wert. Ohne das klebt beim Tippen von „um 2015" der Zwischenstand „um 20"
-  // (= 20:00 + Anker heute) fest, obwohl der fertige Text gar keine Uhrzeit mehr ergibt.
-  // Nur Selbstgesetztes wird zurückgenommen – ein voreingestelltes Datum („+ Aufgabe" auf der
-  // Heute-Seite) kam nie aus dem Titel und bleibt unberührt.
+  // verschwindet der Wert (oder kehrt auf den Wert davor zurück). Ohne das klebt beim Tippen
+  // von „um 2015" der Zwischenstand „um 20" (= 20:00 + Anker heute) fest, obwohl der fertige Text
+  // gar keine Uhrzeit mehr ergibt. Voreingestellte oder bestehende Werte (z. B. beim Editieren)
+  // bleiben unberührt und werden beim Backspacen wiederhergestellt.
+  const prevDue = state.dueFromTitle ? (state.prevDue ?? null) : fields.due;
+  const prevDueTime = state.timeSrc ? (state.prevDueTime ?? null) : fields.dueTime;
+  const prevRecurrence = state.recurSrc ? (state.prevRecurrence ?? null) : fields.recurrence;
   if (!opts.duePinned) {
-    if (state.dueFromTitle) f.due = null;
-    if (state.timeSrc) f.dueTime = null;
+    if (state.dueFromTitle) f.due = prevDue;
+    if (state.timeSrc) f.dueTime = prevDueTime;
   }
-  if (state.recurSrc) f.recurrence = null;
+  if (state.recurSrc) f.recurrence = prevRecurrence;
 
   let dueSrc = "", timeSrc = "", recurSrc = "", dueFromTitle = false;
   if (!opts.duePinned && p.faellig) { f.due = p.faellig; dueSrc = p.faelligSrc; dueFromTitle = true; }
@@ -424,7 +517,21 @@ export function applyQuickEntry(raw: string, fields: QuickEntryFields, state: Qu
     f.dueTime = p.time; timeSrc = p.timeSrc;
     if (f.due == null) { f.due = opts.today; dueFromTitle = true; }
   }
-  if (p.priority) f.priority = p.priority;
+
+  // Priorität: erkannt -> setzen (Vorwert merken); aus dem Titel gelöscht -> auf Vorwert zurück
+  // (sofern nicht zwischenzeitlich manuell am Chip überschrieben).
+  let priority: Priority | null = state.priority ?? null;
+  let prevPriority: Priority | null = state.prevPriority ?? null;
+  if (p.priority) {
+    if (!priority) prevPriority = fields.priority;
+    f.priority = p.priority;
+    priority = p.priority;
+  } else if (priority) {
+    if (f.priority === priority) f.priority = prevPriority ?? "normal";
+    priority = null;
+    prevPriority = null;
+  }
+
   // Wiederholung folgt dem Muster der Priorität (kein „pin"): steht sie im Text, gewinnt der Text.
   // Zurückgenommen wird sie über das ✕ am Chip, das den Auslöser escapt.
   // Wie die Uhrzeit braucht sie einen Anker: ohne Datum liefert recurrence.ts keine nächste
@@ -441,10 +548,17 @@ export function applyQuickEntry(raw: string, fields: QuickEntryFields, state: Qu
     if (f.due) f.due = firstOccurrence(p.recurrence, f.due) ?? f.due;
   }
 
-  // @Projekt: erkannt -> setzen; wieder aus dem Titel gelöscht -> zurück auf den Default.
+  // @Projekt: erkannt -> setzen (Vorwert merken); wieder aus dem Titel gelöscht -> zurück auf Vorwert/Default.
   let project = state.project;
+  let prevProject: string | null = state.project
+    ? (state.prevProject ?? opts.defaultProject ?? null)
+    : (fields.project ?? opts.defaultProject ?? null);
   if (p.project) { f.project = p.project; project = p.project; }
-  else if (project && f.project === project) { f.project = opts.defaultProject ?? null; project = null; }
+  else if (project) {
+    if (f.project === project) f.project = prevProject;
+    project = null;
+    prevProject = null;
+  }
 
   // Inline-#Labels bei JEDEM Tastendruck ersetzen statt anhäufen – sonst entstehen beim Tippen von
   // „#wichtig" die Teil-Labels #w, #wi, #wich, … Manuell gesetzte Labels bleiben unberührt.
@@ -452,5 +566,22 @@ export function applyQuickEntry(raw: string, fields: QuickEntryFields, state: Qu
   const parsed = [...new Set(p.tags)].filter((tag) => !manual.includes(tag));
   f.labels = [...manual, ...parsed];
 
-  return { title: p.title, fields: f, state: { labels: parsed, project, dueSrc, timeSrc, recurSrc, dueFromTitle } };
+  return {
+    title: p.title,
+    fields: f,
+    state: {
+      labels: parsed,
+      project,
+      dueSrc,
+      timeSrc,
+      recurSrc,
+      dueFromTitle,
+      prevProject: project ? prevProject : null,
+      prevDue: dueFromTitle ? prevDue : null,
+      prevDueTime: timeSrc ? prevDueTime : null,
+      priority,
+      prevPriority,
+      prevRecurrence: recurSrc ? prevRecurrence : null,
+    },
+  };
 }

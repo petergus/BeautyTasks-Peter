@@ -11,12 +11,14 @@ import { folderPrefix, isUnderPrefix, isUnderFolder } from "../src/taskService";
  */
 
 describe("folderPrefix – Ordner auf Vergleichsform bringen", () => {
-  it("nimmt den Schlusstrich weg", () => {
+  it("nimmt führendes ./ und den Schlusstrich weg", () => {
     expect(folderPrefix("BeautyTasks/Templates/")).toBe("BeautyTasks/Templates");
+    expect(folderPrefix("./delete")).toBe("delete");
+    expect(folderPrefix("  ./delete/  ")).toBe("delete");
   });
 
   it("liefert \"\" für alles Unbrauchbare – das vergleicht sich später mit nichts", () => {
-    for (const v of ["", "   ", ".", "/", null, undefined]) expect(folderPrefix(v)).toBe("");
+    for (const v of ["", "   ", ".", "./", "./.", "/", null, undefined]) expect(folderPrefix(v)).toBe("");
   });
 });
 

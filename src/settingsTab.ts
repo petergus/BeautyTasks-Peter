@@ -1,4 +1,4 @@
-import { App, PluginSettingTab, Setting, AbstractInputSuggest, TFolder, normalizePath, setIcon, Notice, Platform, ButtonComponent, ColorComponent, ExtraButtonComponent, TextComponent } from "obsidian";
+import { App, PluginSettingTab, Setting, AbstractInputSuggest, TFolder, setIcon, Notice, Platform, ButtonComponent, ColorComponent, ExtraButtonComponent, TextComponent } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { ChipId, ChipTier, ChipSurface, MetaColorKey, DEFAULT_SETTINGS } from "./types";
 import { CHIPS, chipsCompact, resolveChipOrder, chipTierOf } from "./chips";
@@ -9,7 +9,7 @@ import { FieldId, FIELD_IDS, normalizeFieldName, allFieldNames } from "./fieldNa
 import { PlanTabId, readPlanTabs, dailyNotesEnabled, forceListLeft } from "./planTabs";
 import { t } from "./i18n";
 import { bindPropertyRules, propertyRules } from "./taskProperties";
-import { setProjectNaming, taskFolderPath } from "./taskService";
+import { folderPrefix, setProjectNaming, taskFolderPath } from "./taskService";
 import { tip } from "./tooltip";
 
 const CHIP_TIERS: ChipTier[] = ["shown", "onValue", "hidden"];
@@ -459,7 +459,7 @@ export class BeautyTasksSettingTab extends PluginSettingTab {
         // Tippen speichert nur den Wert (billig). Der teure Index-Neuaufbau (Vollscan) läuft
         // erst beim Verlassen des Feldes – nicht bei jedem Tastendruck.
         ta.onChange(async (v) => {
-          p.settings.excludeFolders = v.split("\n").map((s) => normalizePath(s.trim())).filter((s) => s && s !== ".");
+          p.settings.excludeFolders = v.split("\n").map((s) => folderPrefix(s)).filter(Boolean);
           await p.saveSettings();
         });
         ta.inputEl.addEventListener("blur", () => { p.index.build(); p.renderAll(); });
