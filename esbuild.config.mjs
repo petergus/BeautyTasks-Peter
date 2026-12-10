@@ -4,6 +4,12 @@ import { builtinModules as builtins } from "node:module";
 
 const prod = process.argv[2] === "production";
 
+function buildTime() {
+  const d = new Date();
+  const z = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}`;
+}
+
 const ctx = await esbuild.context({
   entryPoints: ["src/main.ts"],
   bundle: true,
@@ -18,6 +24,8 @@ const ctx = await esbuild.context({
   minify: prod,
   treeShaking: true,
   outfile: "main.js",
+  // Build-Zeitpunkt (lokal, YYYY-MM-DD HH:mm) – im Einstellungs-Banner sichtbar.
+  define: { __BUILD_TIME__: JSON.stringify(buildTime()) },
 });
 
 if (prod) {

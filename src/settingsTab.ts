@@ -156,7 +156,7 @@ export class BeautyTasksSettingTab extends PluginSettingTab {
     const p = this.plugin;
 
     new Setting(containerEl)
-      .setName("BeautyTasks " + p.manifest.version)
+      .setName("BeautyTasks " + p.manifest.version + (typeof __BUILD_TIME__ !== "undefined" ? " · built " + __BUILD_TIME__ : ""))
       .setDesc(t("set_fork_build"));
 
     // Struktur (Obsidian-Konvention, kurze Überschriften in logischer Reihenfolge):
