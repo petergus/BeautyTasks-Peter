@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { App, TFile } from "obsidian";
-import { resolveProjectPath, isProjectType, projectLabel, setProjectNaming, allProjItems } from "../src/taskService";
+import { resolveProjectPath, isProjectType, projectLabel, projectForFilePath, setProjectNaming, allProjItems } from "../src/taskService";
 import { noteScanChanged, noteScanGone } from "../src/scanCache";
 
 const source = "First/Tasks/Some task.md";
@@ -81,6 +81,42 @@ describe("project identity and display names", () => {
     expect(paths).toContain(a.path);
     expect(paths).toContain(b.path);
     expect(paths).not.toContain(deleted.path);
+  });
+});
+
+describe("projectForFilePath – active note / ancestor folder context", () => {
+  it("resolves direct project notes, ancestor folders, and ignores ambiguous, archived, or unrelated folders", () => {
+    const { app, a, b } = fixture();
+    const files = app.vault.getMarkdownFiles() as TFile[];
+    const sharedA = note("Shared/Alpha.md", { type: "project" });
+    const sharedB = note("Shared/Beta.md", { type: "project" });
+    const archived = note("Old/PROJECT.md", { type: "project", status: "archived" });
+    const rootProj = note("RootProj.md", { type: "project" });
+    files.push(sharedA, sharedB, archived, rootProj);
+    setProjectNaming(app, { projectNameMode: "property", projectNameProperty: "title" });
+
+    // Direct project / area notes
+    expect(projectForFilePath(app, a.path)).toBe(a.path);
+    expect(projectForFilePath(app, b.path)).toBe(b.path);
+    expect(projectForFilePath(app, sharedA.path)).toBe(sharedA.path);
+    expect(projectForFilePath(app, rootProj.path)).toBe(rootProj.path);
+
+    // Notes in project folder and nested subfolders
+    expect(projectForFilePath(app, "First/Brief.md")).toBe(a.path);
+    expect(projectForFilePath(app, "First/Tasks/Deep/meeting.md")).toBe(a.path);
+    expect(projectForFilePath(app, "Second/Notes/plan.md")).toBe(b.path);
+
+    // Ambiguous folder containing multiple projects never guesses
+    expect(projectForFilePath(app, "Shared/Notes.md")).toBeNull();
+    expect(projectForFilePath(app, "Shared/Sub/Meeting.md")).toBeNull();
+
+    // Archived projects are ignored
+    expect(projectForFilePath(app, "Old/PROJECT.md")).toBeNull();
+    expect(projectForFilePath(app, "Old/Tasks/note.md")).toBeNull();
+
+    // Unrelated folders are not hijacked by vault-root projects
+    expect(projectForFilePath(app, "Daily/2026-12-17.md")).toBeNull();
+    expect(projectForFilePath(app, null)).toBeNull();
   });
 });
 

@@ -745,6 +745,38 @@ export function projectLabel(app: App, path: string | null | undefined, disambig
   return disambiguate && duplicate ? item.name + " (" + path + ")" : item.name;
 }
 
+/** Resolve the owning non-archived project or area for a vault file path:
+ *  1. The file itself if it is an active project/area note.
+ *  2. The nearest ancestor folder containing a unique active project/area note
+ *     (returns null if a folder directly contains multiple project/area notes). */
+export function projectForFilePath(app: App, filePath: string | null | undefined): string | null {
+  if (!filePath) return null;
+  const active = allProjItems(app).filter((p) => !p.archived && !isInbox(p));
+  if (!active.length) return null;
+  const direct = active.find((p) => p.path === filePath);
+  if (direct) return direct.path;
+
+  const byDir = new Map<string, ProjItem[]>();
+  for (const p of active) {
+    const slash = p.path.lastIndexOf("/");
+    const dir = slash >= 0 ? p.path.slice(0, slash) : "";
+    if (!dir) continue;
+    const list = byDir.get(dir) ?? [];
+    list.push(p);
+    byDir.set(dir, list);
+  }
+
+  let slash = filePath.lastIndexOf("/");
+  while (slash >= 0) {
+    const dir = filePath.slice(0, slash);
+    const matches = byDir.get(dir);
+    if (matches?.length === 1) return matches[0].path;
+    if (matches && matches.length > 1) return null;
+    slash = dir.lastIndexOf("/");
+  }
+  return null;
+}
+
 export function uniqueProjectBasename(app: App, path: string): string | null {
   return projectCatalog(app).basenames.get(basenameKey(path))?.length === 1 ? baseName(path) : null;
 }

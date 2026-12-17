@@ -16,7 +16,7 @@ import { PageRef, pageInfo, samePage } from "./pageCtx";
 import { activePlanTabs, pageNoteFile, openDailyNote, forceListLeft, NOTE_ICON, DAILY_ICON } from "./planTabs";
 import { TaskModal } from "./taskModal";
 import { QuickAddModal } from "./quickAddModal";
-import { createTaskNote, reassignTaskProject, transitionStamps, createProjectNote, setProjectType, setProjectArchived, setNavHidden, setProjectColor, setProjectDescription, renameProjectNote, deleteProjectNote, normalizeLabel, listManaged, allProjItems, listProjectsAndAreas, ensureCanonicalFm, setProjectNaming, projectItem, rememberCreatedProject, projectLinkTarget, isUnderFolder, INBOX_KEY, inboxNotePath, isInboxName, ProjItem, baseName, DuplicateOpts, ChildSource } from "./taskService";
+import { createTaskNote, reassignTaskProject, transitionStamps, createProjectNote, setProjectType, setProjectArchived, setNavHidden, setProjectColor, setProjectDescription, renameProjectNote, deleteProjectNote, normalizeLabel, listManaged, allProjItems, listProjectsAndAreas, ensureCanonicalFm, setProjectNaming, projectItem, projectForFilePath, rememberCreatedProject, projectLinkTarget, isUnderFolder, isInboxLink, INBOX_KEY, inboxNotePath, isInboxName, ProjItem, baseName, DuplicateOpts, ChildSource } from "./taskService";
 import { splitContent, isDocumentBody, hasOwnContent, ensureNoteLinkLog, writeDescription, writeLog, parseDetailLog, nowLogTs, LOG_HEADING } from "./detailLog";
 import { titleKey, fmTitle, firstH1, findH1Line, findH1LineInBody, titleToStore, dropHeadingLine } from "./taskTitle";
 import { FieldId, fieldKey, initFieldNames, allFieldNames, isTypeRenameTarget, labelKey } from "./fieldNames";
@@ -2328,6 +2328,22 @@ export default class BeautyTasksPlugin extends Plugin {
    * Filter) belegen nichts vor -> Eingang, wie bisher.
    */
   addContext(): { project?: string; label?: string; today: boolean; due: string | null } {
+    // When focused outside BeautyTasks (e.g. editing a project note, a task note, or a note
+    // inside a project folder), infer the owning project from the active Markdown file first.
+    const inBeautyTasks = this.app.workspace.getActiveViewOfType(MainView) !== null
+      || this.app.workspace.getActiveViewOfType(NavView) !== null;
+    if (!inBeautyTasks) {
+      const activeFile = this.app.workspace.getActiveFile();
+      if (activeFile) {
+        const task = this.index?.get(activeFile.path);
+        if (task?.project && !isInboxLink(task.project) && !this.index.isProjectArchived(task.project)) {
+          return { project: task.project, today: false, due: null };
+        }
+        const folderProject = projectForFilePath(this.app, activeFile.path);
+        if (folderProject) return { project: folderProject, today: false, due: null };
+      }
+    }
+
     // Gemeint ist der Tab im Vordergrund – nicht mehr „die" Seite, die es seit den Mehrfach-Tabs
     // nicht mehr gibt. Ohne offenes Dashboard bleibt es beim Eingang (kein Kontext).
     const view = this.activeMain();
