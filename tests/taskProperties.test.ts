@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CRITERIA, matchesTask } from "../src/filterEngine";
+import { activeFacetCount, DEFAULT_CRITERIA, matchesTask } from "../src/filterEngine";
 import { readCriteria, writeCriteria } from "../src/pageOptions";
 import {
   parsePropertyKeyList,
   visiblePropertyBadges,
   editablePropertyKeys,
+  collectPropertyKeys,
   collectPropertyValues,
   parseScalarValue,
+  criteriaToPropertyRows,
+  propertyRowsToCriteria,
 } from "../src/taskProperties";
 import { taskSearchText } from "../src/searchModal";
 import type { Task } from "../src/types";
@@ -80,5 +83,55 @@ describe("custom property filters", () => {
     expect(text).toContain("Follow up note");
     expect(text).toContain("owner:agent");
     expect(text).toContain("created_by:human");
+  });
+
+  it("supports propertiesNot (is_not and not_empty), activeFacetCount, and structured row round-trips", () => {
+    const criteria = {
+      ...DEFAULT_CRITERIA,
+      properties: { created_by: "human" },
+      propertiesNot: { owner: "agent", reviewed: null },
+    };
+    expect(activeFacetCount(criteria)).toBe(1);
+    expect(activeFacetCount({ ...DEFAULT_CRITERIA, propertiesNot: { owner: "agent" } })).toBe(1);
+
+    // Matches: created_by=human, owner!=agent (or missing), reviewed is set (not null/missing).
+    expect(matchesTask(task({ created_by: "human", owner: "human", reviewed: true }), criteria, "2026-11-25")).toBe(true);
+    expect(matchesTask(task({ created_by: "human", reviewed: false }), criteria, "2026-11-25")).toBe(true);
+    expect(matchesTask(task({ created_by: "human", owner: "agent", reviewed: true }), criteria, "2026-11-25")).toBe(false);
+    expect(matchesTask(task({ created_by: "human", owner: "human" }), criteria, "2026-11-25")).toBe(false);
+
+    // Round-trip through pageOptions frontmatter serialization.
+    const fm: Record<string, unknown> = {};
+    writeCriteria(fm, criteria);
+    expect(fm.properties).toEqual({ created_by: "human" });
+    expect(fm.properties_not).toEqual({ owner: "agent", reviewed: null });
+    const reread = readCriteria(fm);
+    expect(reread.properties).toEqual({ created_by: "human" });
+    expect(reread.propertiesNot).toEqual({ owner: "agent", reviewed: null });
+
+    // Round-trip through structured UI filter rows.
+    const rows = criteriaToPropertyRows({ created_by: "human", empty_key: null }, { owner: "agent", reviewed: null });
+    expect(rows).toEqual([
+      { key: "created_by", op: "is", value: "human" },
+      { key: "empty_key", op: "empty", value: "" },
+      { key: "owner", op: "is_not", value: "agent" },
+      { key: "reviewed", op: "not_empty", value: "" },
+    ]);
+    expect(propertyRowsToCriteria([
+      ...rows,
+      { key: "status", op: "is", value: "todo" }, // reserved key ignored
+      { key: "incomplete", op: "is", value: "  " }, // blank value ignored
+      { key: "batch", op: "is", value: "3" },
+    ])).toEqual({
+      properties: { created_by: "human", empty_key: null, batch: 3 },
+      propertiesNot: { owner: "agent", reviewed: null },
+    });
+
+    // Key discovery ordering: visible -> defaults -> discovered alphabetical.
+    expect(collectPropertyKeys(
+      [task({ zeta: 1, alpha: "x", nested: ["skip"] })],
+      ["owner"],
+      { created_by: "human" },
+    )).toEqual(["owner", "created_by", "alpha", "zeta"]);
   });
 });

@@ -157,10 +157,19 @@ export function openViewPanel(anchor: HTMLElement, ctx: PageCtx): void {
         for (const f of buildFacets(ctx.plugin, facets, () => c, setCrit, "open")) {
           renderFacet(box, f, PANEL_STYLE, syncCount);
         }
-        renderPropertyFilter(box, c.properties ?? {}, (properties) => {
-          setCrit({ properties });
-          syncCount();
-        });
+        renderPropertyFilter(
+          box,
+          { properties: c.properties, propertiesNot: c.propertiesNot },
+          {
+            tasks: ctx.plugin.index.all(),
+            visibleKeys: ctx.plugin.settings.visibleProperties,
+            defaultProps: ctx.plugin.settings.taskDefaultProperties,
+          },
+          (patch) => {
+            setCrit(patch);
+            syncCount();
+          },
+        );
         // Brücke zum gespeicherten Filter: was hier eingestellt ist, lässt sich als Filternotiz
         // festhalten – mitsamt der Achse dieser Seite (s. presetFor). Ohne diesen Weg stünden
         // zwei Filtersysteme unverbunden nebeneinander.

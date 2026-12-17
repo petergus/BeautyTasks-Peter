@@ -86,6 +86,7 @@ export function readCriteria(rec: Record<string, unknown> | undefined): FilterCr
     labels: asStrArr(fm.labels), labelsAll: asStrArr(fm.labels_all), labelsNot: asStrArr(fm.labels_not),
     projects: asStrArr(fm.projects), projectsNot: asStrArr(fm.projects_not),
     properties: propertyRules(fm.properties, true),
+    propertiesNot: propertyRules(fm.properties_not, true),
     subtaskMode: oneOf<SubtaskFilter>(fm.subtask_mode, SUBTASK_FILTERS, DEFAULT_CRITERIA.subtaskMode),
     search: typeof fm.search === "string" ? fm.search : "",
   };
@@ -107,6 +108,8 @@ export function writeCriteria(rec: Record<string, unknown>, c: FilterCriteria): 
   setOrDel("projects_not", c.projectsNot.length ? c.projectsNot : null);
   const properties = c.properties ?? {};
   setOrDel("properties", Object.keys(properties).length ? properties : null);
+  const propertiesNot = c.propertiesNot ?? {};
+  setOrDel("properties_not", Object.keys(propertiesNot).length ? propertiesNot : null);
   setOrDel("subtask_mode", c.subtaskMode === "any" ? null : c.subtaskMode);
   setOrDel("search", c.search.trim() || null);
 }

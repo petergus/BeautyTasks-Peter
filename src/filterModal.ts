@@ -106,10 +106,19 @@ export class FilterModal extends Modal {
       renderFacet(contentEl, f, MODAL_STYLE, () => this.refresh());
     }
 
-    renderPropertyFilter(contentEl, this.c.properties ?? {}, (properties) => {
-      this.c = { ...this.c, properties };
-      this.refresh();
-    });
+    renderPropertyFilter(
+      contentEl,
+      { properties: this.c.properties, propertiesNot: this.c.propertiesNot },
+      {
+        tasks: this.plugin.index.all(),
+        visibleKeys: this.plugin.settings.visibleProperties,
+        defaultProps: this.plugin.settings.taskDefaultProperties,
+      },
+      (patch) => {
+        this.c = { ...this.c, ...patch };
+        this.refresh();
+      },
+    );
     const searchIn = filterRow(contentEl, t("filter_search")).createEl("input", { type: "text", cls: "bt-filter-input" });
     searchIn.placeholder = t("filter_search_ph");
     searchIn.value = this.c.search;
