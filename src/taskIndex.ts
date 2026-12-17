@@ -303,12 +303,14 @@ export class TaskIndex extends Component {
     let content: string;
     try { content = await this.app.vault.cachedRead(f); }
     catch { return false; }
+    // Guard against the task being deleted or renamed while cachedRead was in flight.
+    const task = this.byPath.get(f.path);
+    if (!task) return false;
     const n = (content.match(/^>\s*\[!log\]/gim) ?? []).length;
     const prevN = this.commentCounts.get(f.path) ?? 0;
     if (n) this.commentCounts.set(f.path, n); else this.commentCounts.delete(f.path);
 
-    const task = this.byPath.get(f.path);
-    const body = extractNoteBody(content, task ? { titleInFm: task.titleInFm, title: task.title } : undefined);
+    const body = extractNoteBody(content, { titleInFm: task.titleInFm, title: task.title });
     const hasBody = body.length > 0;
     const snippet = hasBody ? noteBodySnippet(body) : "";
     const prevHasBody = this.noteBodies.has(f.path);

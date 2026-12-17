@@ -366,7 +366,7 @@ export class TaskModal extends Modal {
       const href = link.getAttribute("href");
       if (!href || href.startsWith("#")) return;
       e.preventDefault();
-      window.open(href);
+      if (/^(?:https?:|mailto:)/i.test(href)) window.open(href, "_blank", "noopener,noreferrer");
     });
   }
 

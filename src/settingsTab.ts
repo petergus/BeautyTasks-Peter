@@ -215,19 +215,31 @@ export class BeautyTasksSettingTab extends PluginSettingTab {
     // ── Darstellung ──
     new Setting(containerEl).setName(t("set_appearance_heading")).setHeading();
 
+    let noteBodyToggle: import("obsidian").ToggleComponent | null = null;
+    let noteBodyRow: Setting | null = null;
+    const syncNoteBodyToggle = (): void => {
+      const enabled = p.settings.showDescriptionInList;
+      noteBodyToggle?.setDisabled(!enabled);
+      noteBodyRow?.settingEl.toggleClass("is-disabled", !enabled);
+    };
+
     new Setting(containerEl).setName(t("set_show_desc")).setDesc(t("set_show_desc_desc")).addToggle((tg) =>
       tg.setValue(p.settings.showDescriptionInList).onChange(async (v) => {
         p.settings.showDescriptionInList = v;
+        syncNoteBodyToggle();
         await p.saveSettings();
         p.renderAll();
       }));
 
-    new Setting(containerEl).setName(t("set_show_note_body")).setDesc(t("set_show_note_body_desc")).addToggle((tg) =>
+    noteBodyRow = new Setting(containerEl).setName(t("set_show_note_body")).setDesc(t("set_show_note_body_desc")).addToggle((tg) => {
+      noteBodyToggle = tg;
       tg.setValue(p.settings.showNoteBodyInList).onChange(async (v) => {
         p.settings.showNoteBodyInList = v;
         await p.saveSettings();
         p.renderAll();
-      }));
+      });
+    });
+    syncNoteBodyToggle();
 
     new Setting(containerEl).setName(t("set_show_proj_desc")).setDesc(t("set_show_proj_desc_desc")).addToggle((tg) =>
       tg.setValue(p.settings.showProjectDescription).onChange(async (v) => {

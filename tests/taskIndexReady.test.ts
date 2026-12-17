@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import { TFile } from "obsidian";
 import { TaskIndex } from "../src/taskIndex";
 import { DEFAULT_SETTINGS, BeautyTasksSettings } from "../src/types";
 
@@ -122,5 +123,34 @@ describe("Mehrfacher Aufbau", () => {
     dateien.push(datei("Items/b.md", aufgabe(["health"])));
     index.build();
     expect(index.byLabel("health")).toHaveLength(2);
+  });
+});
+
+describe("readBodyMeta race guard", () => {
+  it("ignores stale cachedRead results if the task was deleted while reading", async () => {
+    let resolveRead!: (content: string) => void;
+    const f = Object.assign(new TFile(), {
+      path: "Items/ephemeral.md",
+      basename: "ephemeral",
+      extension: "md",
+      fm: aufgabe([]),
+    });
+    const w = neuerIndex([f as unknown as Datei]);
+    w.app.vault.cachedRead = () => new Promise<string>((res) => { resolveRead = res; });
+
+    w.index.build();
+    expect(w.index.get(f.path)).toBeDefined();
+
+    // Task is deleted before cachedRead finishes.
+    w.feuern("vault:delete", f);
+    expect(w.index.get(f.path)).toBeUndefined();
+
+    resolveRead("---\ntype: task\n---\n\nBody text\n\n> [!log] 2026-06-15 10:00:00\n> A comment\n");
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(w.index.hasNoteBody(f.path)).toBe(false);
+    expect(w.index.noteSnippetOf(f.path)).toBe("");
+    expect(w.index.commentsOf(f.path)).toBe(0);
   });
 });

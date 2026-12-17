@@ -13,6 +13,9 @@ export default [
   {
     files: ["src/**/*.ts"],
     languageOptions: {
+      globals: {
+        __BUILD_TIME__: "readonly",
+      },
       parser: tsParser,
       parserOptions: {
         project: "./tsconfig.json",

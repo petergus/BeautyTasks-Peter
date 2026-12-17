@@ -1783,8 +1783,10 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
   const row = list.createDiv({ cls: plan.classes.join(" ") });
   if (depth) row.style.setProperty("--bt-depth", String(depth));
   row.dataset.path = task.path;
+  const splitActive = plugin.noteSplitActive();
+  const splitPath = splitActive ? plugin.noteSplitCurrentPath() : null;
   if (task.path === menuHoldPath()) row.addClass("bt-menu-hold");   // offenes Kontextmenü hält das Hover
-  if (plugin.noteSplitCurrentPath() === task.path) row.addClass("is-note-selected");
+  if (splitPath === task.path) row.addClass("is-note-selected");
   plugin.applyFlash(row, task.path);   // aus der Suche angesprungen? -> hervorheben + ins Bild scrollen
 
   // Griff zum Einsortieren – nur bei Sortierung „Manuell" und nur in der Liste (die Karte im Board
@@ -1977,7 +1979,7 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
     iconBtn(acts, "archive-restore", t("btn_restore"), () => void plugin.restoreTask(task));
     iconBtn(acts, "trash-2", t("btn_delete_forever"),
       () => confirmInline(acts, t("confirm_delete_forever_q"), () => void plugin.deleteTaskForever(task.path), () => plugin.renderAll()));
-  } else if (plan.backlink || plugin.noteSplitActive()) {
+  } else if (plan.backlink || splitActive) {
     // Rechte Zone: @Projekt-Verweis + (im Notiz-Split) direkter Bearbeiten-Knopf fürs Aufgaben-Modal.
     const extras = row.createDiv({ cls: "bt-extras" });
     if (plan.backlink) {
@@ -1985,7 +1987,7 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
       const ziel: PageRef = plan.backlink.inbox ? { kind: "project", key: INBOX_KEY } : { kind: "project", key: task.project! };
       bl.onclick = (e) => { e.stopPropagation(); ctx.open(ziel); };
     }
-    if (plugin.noteSplitActive()) {
+    if (splitActive) {
       const ed = extras.createEl("button", { cls: "bt-row-edit" });
       tip(ed, t("menu_edit_task"));
       setIcon(ed.createSpan(), "pencil");

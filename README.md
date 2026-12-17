@@ -294,7 +294,7 @@ By default, notes live under these folders (all configurable in settings):
 
 Projects and areas are the same kind of note (`type: project` / `type: area`), so they share one folder.
 
-**Store new tasks in** controls where to create assigned tasks. Choose the global tasks folder, the folder containing the selected project or area note, or a relative subfolder such as `Tasks` (the default subfolder name). Unassigned tasks use the global tasks folder in every mode. If you change a task's project later, move its Markdown file manually if you want the folder to match.
+**Store new tasks in** controls where to create assigned tasks. Choose the global tasks folder, the folder containing the selected project or area note, or a relative subfolder such as `Tasks` (the default subfolder name). Unassigned tasks use the global tasks folder in every mode. When you change a task's project in project or subfolder mode, BeautyTasks moves the task note (and its subtasks) to the target project folder (or the global tasks folder when moved to Inbox).
 
 **Default task properties** accepts optional YAML such as `owner: human` and `created_by: human` on separate lines. Defaults start empty and apply to new task notes, with explicit values taking precedence. In a saved filter or a page's display filter, enter the same YAML syntax under **Custom properties** to match exact string, number, or boolean values. Use `owner: null` to match tasks with an absent or null owner. These rules combine with the selected statuses and other criteria.
 

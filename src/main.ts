@@ -101,6 +101,7 @@ export default class BeautyTasksPlugin extends Plugin {
   private planTabIcons = new WeakMap<WorkspaceLeaf, string>();
   private noteSplitLeaf: WorkspaceLeaf | null = null;
   private noteSplitPath: string | null = null;
+  private noteSplitAlive = false;
   private noteSplitBusy = false;
   private reminderScan = 0;                              // Obergrenze des zuletzt geprüften Zeitfensters (Epoch-ms)
 
@@ -216,7 +217,7 @@ export default class BeautyTasksPlugin extends Plugin {
       this.renderNav();   // Markierung folgt dem Tab im Vordergrund
     }));
     this.registerEvent(this.app.workspace.on("file-open", () => {
-      if (this.noteSplitLeaf && this.isLeafAlive(this.noteSplitLeaf)) this.syncNoteSplitFromLeaf();
+      if (this.noteSplitAlive) this.syncNoteSplitFromLeaf();
     }));
 
 
@@ -944,12 +945,22 @@ export default class BeautyTasksPlugin extends Plugin {
     return found;
   }
 
+  private refreshNoteSplitAlive(): boolean {
+    const alive = this.isLeafAlive(this.noteSplitLeaf);
+    this.noteSplitAlive = alive;
+    if (!alive) {
+      this.noteSplitLeaf = null;
+      this.noteSplitPath = null;
+    }
+    return alive;
+  }
+
   noteSplitActive(): boolean {
-    return this.isLeafAlive(this.noteSplitLeaf);
+    return this.noteSplitAlive;
   }
 
   noteSplitCurrentPath(): string | null {
-    return this.noteSplitActive() ? this.noteSplitPath : null;
+    return this.noteSplitAlive ? this.noteSplitPath : null;
   }
 
   private syncNoteSplitFromLeaf(): void {
@@ -963,11 +974,7 @@ export default class BeautyTasksPlugin extends Plugin {
 
   private syncNoteSplitOnLayoutChange(): void {
     if (this.noteSplitBusy || !this.noteSplitLeaf) return;
-    if (!this.isLeafAlive(this.noteSplitLeaf)) {
-      this.noteSplitLeaf = null;
-      this.noteSplitPath = null;
-      return;
-    }
+    if (!this.refreshNoteSplitAlive()) return;
     this.syncNoteSplitFromLeaf();
   }
 
@@ -992,7 +999,7 @@ export default class BeautyTasksPlugin extends Plugin {
     const file = this.app.vault.getAbstractFileByPath(path);
     if (!(file instanceof TFile)) return;
     const srcLeaf = opts.sourceLeaf ?? this.activeMain()?.leaf ?? null;
-    const wasActive = this.noteSplitActive();
+    const wasActive = this.refreshNoteSplitAlive();
 
     this.noteSplitBusy = true;
     try {
@@ -1004,6 +1011,7 @@ export default class BeautyTasksPlugin extends Plugin {
         this.noteSplitLeaf = this.app.workspace.getLeaf(Platform.isMobile ? "tab" : "split");
       }
       await this.noteSplitLeaf!.openFile(file, { active: opts.focus === true });
+      this.noteSplitAlive = true;
       this.noteSplitPath = file.path;
       if (!opts.focus && !Platform.isMobile && srcLeaf) {
         await this.app.workspace.revealLeaf(this.noteSplitLeaf!);
@@ -1018,12 +1026,13 @@ export default class BeautyTasksPlugin extends Plugin {
   }
 
   async toggleNoteSplit(sourceView?: MainView): Promise<void> {
-    if (this.noteSplitActive()) {
+    if (this.refreshNoteSplitAlive()) {
       const leaf = this.noteSplitLeaf;
       this.noteSplitBusy = true;
       try {
         this.noteSplitLeaf = null;
         this.noteSplitPath = null;
+        this.noteSplitAlive = false;
         if (leaf && !leaf.getViewState().pinned) leaf.detach();
       } finally {
         this.noteSplitBusy = false;

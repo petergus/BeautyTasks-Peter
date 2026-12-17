@@ -238,11 +238,22 @@ describe("extractNoteBody & noteBodySnippet", () => {
     expect(noteBodySnippet(body)).toBe("");
   });
 
-  it("formats single-line snippet stripping block syntax while keeping wikilinks and truncating", () => {
+  it("formats single-line snippet stripping block and inline syntax while skipping fenced code and keeping wikilinks", () => {
     expect(noteBodySnippet("## Heading\n\nMore text")).toBe("Heading");
     expect(noteBodySnippet("- [ ] Check [[Project Plan]]")).toBe("Check [[Project Plan]]");
     expect(noteBodySnippet("> Quoted   line\nsecond")).toBe("Quoted line");
-    expect(noteBodySnippet("```\ncode\n```\nActual text")).toBe("code");
+    expect(noteBodySnippet("```ts\nconst x = 1;\n```\nActual text")).toBe("Actual text");
+    expect(noteBodySnippet("~~~\nonly code\n~~~")).toBe("");
+    expect(noteBodySnippet("Review **bold**, *italic*, ~~old~~, and `code_val` in [[my_note]]"))
+      .toBe("Review bold, italic, old, and code_val in [[my_note]]");
     expect(noteBodySnippet("a".repeat(20), 10)).toBe("aaaaaaaaa…");
+  });
+
+  it("ignores log headings and [!log] callouts inside fenced code blocks in extractNoteBody", () => {
+    const content = FM
+      + "\n# My Task\n\n```md\n" + LOG_HEADING + "\n> [!log] 2026-06-15 10:00:00\n> example\n```\n\n"
+      + LOG_HEADING + "\n\n> [!log] 2026-06-15 11:00:00\n> real log\n";
+    expect(extractNoteBody(content, { titleInFm: false, title: "My Task" }))
+      .toBe("```md\n" + LOG_HEADING + "\n> [!log] 2026-06-15 10:00:00\n> example\n```");
   });
 });

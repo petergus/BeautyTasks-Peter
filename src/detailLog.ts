@@ -195,6 +195,16 @@ export async function ensureNoteLinkLog(app: App, file: TFile, label: string): P
   return true;
 }
 
+function fenceOpen(line: string): { char: string; len: number } | null {
+  const m = line.match(/^\s{0,3}(`{3,}|~{3,})/);
+  return m ? { char: m[1][0], len: m[1].length } : null;
+}
+
+function isFenceClose(line: string, open: { char: string; len: number }): boolean {
+  const m = line.match(/^\s{0,3}(`{3,}|~{3,})\s*$/);
+  return !!m && m[1][0] === open.char && m[1].length >= open.len;
+}
+
 /** Extracts user-authored note body content, stripping leading YAML frontmatter,
  *  the BeautyTasks detail log region, and (when matching) the leading H1 task title. */
 export function extractNoteBody(content: string, opts?: { titleInFm?: boolean; title?: string }): string {
@@ -205,9 +215,23 @@ export function extractNoteBody(content: string, opts?: { titleInFm?: boolean; t
   const kept: string[] = [];
   let inLog = false;
   let inCallout = false;
+  let fence: { char: string; len: number } | null = null;
   let pendingBlank: string[] = [];
 
   for (const line of rawLines) {
+    if (fence) {
+      kept.push(line);
+      if (isFenceClose(line, fence)) fence = null;
+      continue;
+    }
+    if (!inCallout && !inLog) {
+      const opened = fenceOpen(line);
+      if (opened) {
+        fence = opened;
+        kept.push(line);
+        continue;
+      }
+    }
     if (isLogHead(line)) {
       inLog = true;
       inCallout = false;
@@ -235,6 +259,8 @@ export function extractNoteBody(content: string, opts?: { titleInFm?: boolean; t
         kept.push("");
       }
       pendingBlank = [];
+      const opened = fenceOpen(line);
+      if (opened) fence = opened;
       kept.push(line);
       continue;
     }
@@ -256,21 +282,34 @@ export function extractNoteBody(content: string, opts?: { titleInFm?: boolean; t
 }
 
 /** Extracts a clean single-line snippet from a note body for list previews,
- *  stripping block syntax and image embeds while preserving links. */
+ *  skipping fenced code blocks and stripping block/inline syntax while preserving links. */
 export function noteBodySnippet(body: string, maxLen = 160): string {
   const stripped = String(body || "")
     .replace(/!\[\[[^\]]*\]\]/g, "")
     .replace(/!\[[^\]]*\]\([^)]*\)/g, "");
+  let fence: { char: string; len: number } | null = null;
   for (const rawLine of stripped.split("\n")) {
+    if (fence) {
+      if (isFenceClose(rawLine, fence)) fence = null;
+      continue;
+    }
+    const opened = fenceOpen(rawLine);
+    if (opened) {
+      fence = opened;
+      continue;
+    }
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
-    if (/^(?:`{3,}|~{3,})/.test(trimmed)) continue;
     if (/^[-*_]{3,}$/.test(trimmed)) continue;
 
     let clean = trimmed
       .replace(/^#{1,6}\s+/, "")
       .replace(/^(?:>\s*)+/, "")
       .replace(/^(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/~~([^~]+)~~/g, "$1")
+      .replace(/(^|[^\w*])\*([^*\n]+)\*(?![\w*])/g, "$1$2")
       .replace(/\s+/g, " ")
       .trim();
     if (!clean) continue;
