@@ -1,5 +1,5 @@
 import { Plugin, Notice, TFile, TAbstractFile, WorkspaceLeaf, WorkspaceParent, PaneType, Platform, moment, setIcon, addIcon } from "obsidian";
-import { BeautyTasksSettings, Task, TaskStatus, Priority, StoredStatus, StatusKind, NavSection, NavSortMode, ChipId, ChipTier, CalEvent, DeviceState, DEFAULT_DEVICE_STATE } from "./types";
+import { BeautyTasksSettings, Task, TaskStatus, Priority, PropertyScalar, StoredStatus, StatusKind, NavSection, NavSortMode, ChipId, ChipTier, CalEvent, DeviceState, DEFAULT_DEVICE_STATE } from "./types";
 import { isDone, initStatuses, ensureStatusInvariants, firstOpenStatus, firstDoneStatus, firstCancelledStatus, isTrashed, DEFAULT_STATUSES, statusLabel } from "./statuses";
 import { schemaVersionOf, pendingSteps, nextSchemaVersion } from "./schema";
 import { applyDefaults, toDelta } from "./settingsDelta";
@@ -20,6 +20,7 @@ import { createTaskNote, reassignTaskProject, transitionStamps, createProjectNot
 import { splitContent, isDocumentBody, hasOwnContent, ensureNoteLinkLog, writeDescription, writeLog, parseDetailLog, nowLogTs, LOG_HEADING } from "./detailLog";
 import { titleKey, fmTitle, firstH1, findH1Line, findH1LineInBody, titleToStore, dropHeadingLine } from "./taskTitle";
 import { FieldId, fieldKey, initFieldNames, allFieldNames, isTypeRenameTarget, labelKey } from "./fieldNames";
+import { isValidPropertyKey, propertyRules } from "./taskProperties";
 import { noteScanChanged, noteScanGone } from "./scanCache";
 
 /** Je Feld ein eigener Bestaetigungstext – die Folgen unterscheiden sich zu sehr fuer einen
@@ -2023,6 +2024,9 @@ export default class BeautyTasksPlugin extends Plugin {
       ensureCanonicalFm(fm);
       if (typeof fm.status !== "string" || !fm.status) fm.status = firstOpenStatus();
       if (fmTitle(fm[titleKey()]) === null) fm[titleKey()] = title;
+      for (const [k, v] of Object.entries(propertyRules(this.settings.taskDefaultProperties, false))) {
+        if (fm[k] === undefined) fm[k] = v;
+      }
     });
     // Bewusst KEIN reconcileTaskDescription mehr: Das verschob einen kurzen Text aus der Notiz ins
     // Feld `description` (und entfernte ihn dort) bzw. hängte einen „Notiz öffnen"-Kommentar an –
@@ -2456,6 +2460,17 @@ export default class BeautyTasksPlugin extends Plugin {
     await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => {
       this.ensureCanonical(fm);
       fm.priority = priority !== "normal" ? priority : null;
+    });
+  }
+  /** Benutzerdefinierte skalare Frontmatter-Eigenschaft einer Aufgabe setzen oder entfernen (null). */
+  async setTaskProperty(task: Task, key: string, value: PropertyScalar | null): Promise<void> {
+    if (!isValidPropertyKey(key)) return;
+    const f = this.app.vault.getAbstractFileByPath(task.path);
+    if (!(f instanceof TFile)) return;
+    await this.app.fileManager.processFrontMatter(f, (fm: Record<string, unknown>) => {
+      this.ensureCanonical(fm);
+      if (value === null || (typeof value === "string" && !value.trim())) delete fm[key];
+      else fm[key] = value;
     });
   }
   /** Aufgabe einem Projekt/Bereich zuordnen (Kanban „nach Projekt"). null = kein Projekt.

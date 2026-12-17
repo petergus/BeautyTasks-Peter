@@ -3,6 +3,7 @@ import { isDone } from "./statuses";
 import { combineDT, formatDateTime, formatDeadline, dueWhen, dueDist } from "./format";
 import { formatReminder } from "./reminders";
 import { isInboxLink, baseName } from "./taskService";
+import { PropertyBadge, visiblePropertyBadges } from "./taskProperties";
 import { projectDisplayName } from "./i18n";
 
 /**
@@ -32,6 +33,7 @@ export interface RowPlanInput {
   hasNoteBody?: boolean;
   noteSnippet?: string;
   showNoteSnippet?: boolean;
+  visibleProperties?: readonly string[];
   /** Datum, das die Sektion/Spalte schon in ihrer Überschrift trägt. */
   impliedDate?: string;
   deadlineImplied?: boolean;
@@ -57,6 +59,7 @@ export interface RowPlan {
   recur: boolean;
   reminders: string[];
   labels: string[];
+  customProps: PropertyBadge[];
   comments: number | null;
   subs: { done: number; total: number; open: boolean } | null;
   backlink: { inbox: boolean; text: string } | null;
@@ -140,6 +143,7 @@ export function rowPlan(i: RowPlanInput): RowPlan {
     recur: !!t.recurrence,
     reminders: t.reminders.map(formatReminder),
     labels: [...t.labels],
+    customProps: i.visibleProperties?.length ? visiblePropertyBadges(t.properties, i.visibleProperties) : [],
     comments: (i.comments ?? 0) > 0 ? (i.comments ?? 0) : null,
     // Das Badge steht an JEDER Hauptaufgabe mit Kindern, auch auf der Karte – dort aber nur als
     // Anzeige (aufklappen ginge nicht, eine Karte nimmt keine verschachtelten Zeilen auf).

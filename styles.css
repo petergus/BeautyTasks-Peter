@@ -392,6 +392,26 @@ body {
   left: calc(-1 * var(--size-4-4) - 4px); right: calc(-1 * var(--size-4-4) - 4px);
   border-bottom: 1px solid var(--bt-line);   /* Hell-Modus = #eee, wie die Listen-Trennlinien */
 }
+.bt-task-modal .bt-props-bar {
+  display: flex; flex-wrap: wrap; gap: 6px; margin: -2px 0 10px;
+}
+.bt-task-modal .bt-prop-chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 24px; padding: 0 8px; border-radius: 6px;
+  border: 1px solid var(--background-modifier-border);
+  background: transparent; color: var(--text-muted);
+  font-size: 0.78em; cursor: pointer; box-shadow: none; min-height: 0;
+}
+.bt-task-modal .bt-prop-chip.is-set {
+  color: var(--text-normal);
+  background: var(--background-secondary);
+}
+.bt-task-modal .bt-prop-chip:hover {
+  border-color: var(--interactive-accent);
+  background: var(--background-modifier-hover);
+}
+.bt-task-modal .bt-prop-chip .bt-prop-k { color: var(--text-muted); }
+.bt-pop-prop-wrap { padding: 6px 8px 4px; border-top: 1px solid var(--bt-line); margin-top: 4px; }
 .bt-task-modal .bt-chip {
   display: inline-flex; align-items: center; gap: 5px;
   height: 28px; padding: 0 9px;
@@ -1376,6 +1396,20 @@ body.bt-meta-colorado {
 .bt-view .bt-note-ind:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
 .bt-note-ind-ic { display: inline-flex; }
 .bt-note-ind-ic svg { width: 13px; height: 13px; }
+/* Custom-Property-Badge (z. B. owner: agent) in der Meta-Zeile: dezent, klickbar fuer Schnellwechsel */
+.bt-view .bt-prop-badge {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 0 6px; border-radius: 4px; font-size: 0.85em; line-height: 1.5;
+  background: var(--background-secondary); color: var(--text-normal);
+  border: 1px solid var(--bt-line); cursor: pointer;
+}
+.bt-view .bt-prop-badge .bt-prop-k { color: var(--text-muted); }
+.bt-view .bt-prop-badge:hover {
+  border-color: var(--interactive-accent);
+  background: var(--background-modifier-hover);
+}
+.bt-view .bt-prop-badge:focus-visible { outline: 2px solid var(--interactive-accent); outline-offset: 1px; }
+.bt-search-prop { opacity: 0.85; }
 /* Unteraufgaben-Fortschritt (wenn „Unteraufgaben anzeigen" aus): list-checks + erledigt/gesamt.
    Klickbar – klappt diese eine Aufgabe auf/zu. Dezent wie die anderen Meta-Chips (Datum/Deadline),
    die auch keinen Hover-Hintergrund haben; im aufgeklappten Zustand (is-open) in der Akzentfarbe. */

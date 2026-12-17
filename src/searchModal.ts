@@ -5,17 +5,24 @@ import { formatDate, todayStr } from "./format";
 import { isDone, isTrashed } from "./statuses";
 import { t, projectDisplayName } from "./i18n";
 import { isInboxLink } from "./taskService";
+import { isPropertyScalar, visiblePropertyBadges } from "./taskProperties";
 
 const projectBase = (path: string): string => path.split("/").pop()!.replace(/\.md$/, "");
 
-/** Fuzzy-Suchtext einer Aufgabe: Titel + Projekt + Labels. */
-function taskSearchText(task: Task): string {
+/** Fuzzy-Suchtext einer Aufgabe: Titel + Projekt + Labels + Beschreibung/Notiz + Custom-Properties. */
+export function taskSearchText(task: Task, noteSnippet = ""): string {
   const proj = task.projectName ?? (task.project ? projectBase(task.project) : "");
-  return [task.title, proj, ...task.labels].join(" ");
+  const propTokens = task.properties
+    ? Object.entries(task.properties)
+        .filter(([, v]) => isPropertyScalar(v) && (typeof v !== "string" || v.trim() !== ""))
+        .map(([k, v]) => `${k}:${String(v)}`)
+    : [];
+  return [task.title, proj, ...task.labels, task.description, noteSnippet, ...propTokens]
+    .filter(Boolean).join(" ");
 }
 
 /** Einheitliche Aufgaben-Zeile für Such-/Picker-Modals (.bt-search-*). */
-function renderTaskSuggestion(match: FuzzyMatch<Task>, el: HTMLElement): void {
+function renderTaskSuggestion(match: FuzzyMatch<Task>, el: HTMLElement, visibleProps: readonly string[] = []): void {
   const task = match.item;
   const done = isDone(task.status);
   el.addClass("bt-search-item");
@@ -31,6 +38,9 @@ function renderTaskSuggestion(match: FuzzyMatch<Task>, el: HTMLElement): void {
     meta.createSpan({ cls: "bt-search-tag" + cls, text: formatDate(task.due, today) });
   }
   for (const l of task.labels) meta.createSpan({ cls: "bt-search-tag", text: "#" + l });
+  for (const prop of visiblePropertyBadges(task.properties, visibleProps)) {
+    meta.createSpan({ cls: "bt-search-tag bt-search-prop", text: `${prop.key}: ${String(prop.value)}` });
+  }
 }
 
 /** Aufgaben-Suche im Command-Palette-Stil: Fuzzy über Titel, Projekt und Labels;
@@ -79,8 +89,10 @@ export class TaskSearchModal extends FuzzySuggestModal<Task> {
       .sort((a, b) => mtime(b) - mtime(a));   // zuletzt geändert zuerst (leere Suche)
   }
 
-  getItemText(task: Task): string { return taskSearchText(task); }
-  renderSuggestion(match: FuzzyMatch<Task>, el: HTMLElement): void { renderTaskSuggestion(match, el); }
+  getItemText(task: Task): string { return taskSearchText(task, this.plugin.index.noteSnippetOf(task.path)); }
+  renderSuggestion(match: FuzzyMatch<Task>, el: HTMLElement): void {
+    renderTaskSuggestion(match, el, this.plugin.settings.visibleProperties);
+  }
 
   onChooseItem(task: Task): void {
     void this.plugin.revealTask(task);

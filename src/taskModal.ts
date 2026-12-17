@@ -1,7 +1,8 @@
 import { Modal, TFile, Notice, setIcon, Platform, HoverPopover, Component, MarkdownRenderer } from "obsidian";
 import type BeautyTasksPlugin from "./main";
-import { Task, TaskStatus } from "./types";
+import { Task, TaskStatus, PropertyScalar } from "./types";
 import { createTaskNote, reassignTaskProject, validateTaskDestination, snapshotSubtree, listProjectsAndAreas, projectLabel, projectWikiLink, knownProjectNames, createProjectNote, todayIso, ensureCanonicalFm, isInboxLink, copyTaskLink, setTaskTitle, TaskFields, EditScope } from "./taskService";
+import { collectPropertyValues, editablePropertyKeys, isPropertyScalar, openPropertyValuePicker, propertyRules } from "./taskProperties";
 import { formatDateTime, combineDT } from "./format";
 import { openPopover, popRow } from "./popover";
 import { applyQuickEntry, emptyQuickEntryState, escapeTriggers, extractLiteralTokens, QuickEntryState } from "./quickEntry";
@@ -31,6 +32,9 @@ let openModals = 0;
 export class TaskModal extends Modal {
   private f: TaskFields & { scheduled?: string | null; recurrence?: string | null; reminders: string[] };
   private chipBar!: HTMLElement;
+  private propBar!: HTMLElement;
+  private customProps: Record<string, PropertyScalar | null> = {};
+  private touchedProps = new Set<string>();
   private descInput: HTMLTextAreaElement | null = null;
   private projektBtn!: HTMLButtonElement;
   private titleInput!: HTMLInputElement;   // fuer unparseDue: Auslöser im Titel escapen
@@ -93,6 +97,13 @@ export class TaskModal extends Modal {
           parent: seed?.parent ?? null, description: seed?.description,
           project: defaultProject ?? null,   // kein Default-Projekt -> Eingang (= kein Projekt)
         };
+    if (existing?.properties) {
+      for (const [k, v] of Object.entries(existing.properties)) {
+        if (isPropertyScalar(v)) this.customProps[k] = v;
+      }
+    } else if (!existing && !opts.scope?.target) {
+      Object.assign(this.customProps, propertyRules(plugin.settings.taskDefaultProperties, false));
+    }
     if (opts.duePinned) this.duePinned = true;   // aus der Schnelleingabe übernommen (⤢)
   }
 
@@ -139,6 +150,7 @@ export class TaskModal extends Modal {
     window.setTimeout(() => this.growDesc(), 0);
 
     this.chipBar = contentEl.createDiv({ cls: "bt-chips" });
+    this.propBar = contentEl.createDiv({ cls: "bt-props-bar bt-hidden" });
 
     // Details = Kommentar-Log (Timeline), einklappbar. Öffnen/Schließen jetzt über den
     // Büroklammer-Chip in der Chip-Leiste (statt der früheren "+ Details"-Zeile). Der Log
@@ -180,6 +192,7 @@ export class TaskModal extends Modal {
     }
     this.applyParse();
     this.renderChips();
+    this.renderCustomProps();
     this.subs.mount(this.subsWrap);
     this.log.mount(this.logWrap);
     this.syncDetails();
@@ -490,6 +503,41 @@ export class TaskModal extends Modal {
     acts.onclick = (e) => { e.stopPropagation(); this.openPlusMenu(acts); };
   }
 
+  /** Compact bar for editing custom scalar frontmatter properties (e.g. owner, created_by).
+   *  Hidden completely when no visible/default/existing custom properties apply. */
+  private renderCustomProps(): void {
+    const bar = this.propBar;
+    bar.empty();
+    const keys = this.editScope.target
+      ? []
+      : editablePropertyKeys(
+          this.existing?.properties,
+          this.plugin.settings.visibleProperties,
+          this.plugin.settings.taskDefaultProperties,
+          [...this.touchedProps],
+        );
+    if (!keys.length) {
+      bar.addClass("bt-hidden");
+      return;
+    }
+    bar.removeClass("bt-hidden");
+    for (const key of keys) {
+      const val = Object.prototype.hasOwnProperty.call(this.customProps, key) ? this.customProps[key] : null;
+      const chip = bar.createEl("button", { cls: "bt-prop-chip" + (val !== null ? " is-set" : "") });
+      chip.createSpan({ cls: "bt-prop-k", text: val !== null ? key + ":" : "+ " + key });
+      if (val !== null) chip.createSpan({ cls: "bt-prop-v", text: String(val) });
+      chip.onclick = (e) => {
+        e.stopPropagation();
+        const suggestions = collectPropertyValues(this.plugin.index.all(), this.plugin.settings.taskDefaultProperties, key);
+        openPropertyValuePicker(chip, key, val, suggestions, (next) => {
+          this.customProps[key] = next;
+          this.touchedProps.add(key);
+          this.renderCustomProps();
+        });
+      };
+    }
+  }
+
   /** Details-Chip (Büroklammer): toggelt die Kommentar-/Detail-Sektion (is-open statt is-set). */
   private renderDetailsChip(bar: HTMLElement): void {
     const open = !this.logWrap.hasClass("bt-hidden");
@@ -550,7 +598,7 @@ export class TaskModal extends Modal {
     try { await this.persist(); } catch { return; }   // laufende Bearbeitung sichern, bevor kopiert wird
     const copyProject = this.editScope.target ? undefined : (isInboxLink(this.f.project) ? null : (this.f.project ?? null));
     const file = await createTaskNote(this.app, this.plugin.settings, {
-      ...this.f, customProperties: this.existing?.properties, title: title + " " + t("copy_suffix"), status: firstOpenStatus(),
+      ...this.f, customProperties: { ...(this.existing?.properties ?? {}), ...this.customProps }, title: title + " " + t("copy_suffix"), status: firstOpenStatus(),
       titleInFrontmatter: this.existing?.titleInFm,   // Kopie hält es wie das Original
       parent: this.f.parent ?? this.opts.parent ?? null,
     }, this.editScope.target);
@@ -815,6 +863,9 @@ export class TaskModal extends Modal {
           set(labelKey(), this.f.labels);   // Feldname konfigurierbar (s. fieldNames.ts)
           set("reminders", this.f.reminders);
           set("description", (this.f.description ?? "").trim() || null);   // leer => Feld entfernen
+          for (const key of this.touchedProps) {
+            set(key, this.customProps[key] ?? null);
+          }
         });
         // Titel-Kaskade (s. taskTitle.ts): `title:` im Frontmatter, sonst die erste H1 – der
         // Dateiname bleibt der Slug (kein Umbenennen, sonst brechen Eltern-Links; keine
@@ -832,7 +883,12 @@ export class TaskModal extends Modal {
         }
       }
     } else {
-      const file = await createTaskNote(this.app, this.plugin.settings, { ...this.f, title, parent: this.f.parent ?? this.opts.parent ?? null }, this.editScope.target)
+      const file = await createTaskNote(this.app, this.plugin.settings, {
+        ...this.f,
+        customProperties: this.editScope.target ? undefined : this.customProps,
+        title,
+        parent: this.f.parent ?? this.opts.parent ?? null,
+      }, this.editScope.target)
         .catch((error: unknown) => { this.persisted = false; throw error; });
       await this.log.flush(file);
     }

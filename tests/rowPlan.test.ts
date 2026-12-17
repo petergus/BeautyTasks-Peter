@@ -230,4 +230,13 @@ describe("Notizinhalt-Indikator und Snippet-Fallback", () => {
       descriptionFromBody: false,
     });
   });
+
+  it("includes configured visible custom property badges in order", () => {
+    const t = aufgabe({ properties: { owner: "agent", created_by: "human", hidden: "secret" } });
+    expect(plan(t).customProps).toEqual([]);
+    expect(plan(t, { visibleProperties: ["owner", "created_by"] }).customProps).toEqual([
+      { key: "owner", value: "agent" },
+      { key: "created_by", value: "human" },
+    ]);
+  });
 });

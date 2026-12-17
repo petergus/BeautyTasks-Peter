@@ -1,6 +1,7 @@
 import { Task } from "./types";
 import { isTrashed } from "./statuses";
 import { visibleRows } from "./filterEngine";
+import { isPropertyScalar } from "./taskProperties";
 
 /**
  * Die Signaturen des inkrementellen Nachzeichnens (s. tryPatchList in heuteView).
@@ -33,6 +34,8 @@ export interface SigLookup {
   hasNoteBody?(path: string): boolean;
   /** Erste Textzeile des Notiz-Bodys für die Fallback-Vorschau. */
   noteSnippet?(path: string): string;
+  /** Benutzerdefinierte Frontmatter-Schlüssel, die als Zeilen-Badge erscheinen. */
+  visibleProperties?: readonly string[];
 }
 
 /**
@@ -60,6 +63,10 @@ export function rowSig(t: Task, look: SigLookup): string {
     look.comments(t.path),
     look.hasNoteBody?.(t.path) ? "1" : "0",
     look.noteSnippet?.(t.path) ?? "",
+    (look.visibleProperties ?? []).map((k) => {
+      const v = t.properties && Object.prototype.hasOwnProperty.call(t.properties, k) ? t.properties[k] : undefined;
+      return isPropertyScalar(v) ? k + "=" + typeof v + ":" + String(v) : "";
+    }).join(","),
     // Mit Trennzeichen verbunden statt stumpf aneinandergehängt: Sonst ergäben Titel "ab"
     // mit Beschreibung "c" und Titel "a" mit Beschreibung "bc" dieselbe Signatur.
   ].join(SEP);

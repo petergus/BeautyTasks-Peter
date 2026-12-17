@@ -12,6 +12,7 @@ import { openPopover, openPopoverAt, popRow } from "./popover";
 import { openDatePicker, quickDates } from "./datePicker";
 import { CHIPS, PRIOS, PRIO_KEY, ChipHost } from "./chips";
 import { listProjectsAndAreas, projectLabel, isInboxLink, copyTaskLink, openTaskNote, ProjItem, INBOX_KEY } from "./taskService";
+import { collectPropertyValues, isPropertyScalar, openPropertyValuePicker } from "./taskProperties";
 import { ConfirmModal } from "./confirmModal";
 import { isTrashed } from "./statuses";
 import { combineDT } from "./format";
@@ -142,6 +143,21 @@ export function showTaskMenu(ctx: PageCtx, task: Task, x: number, y: number, doc
     pop.createDiv({ cls: "bt-plus-sep" });
 
     const remRow = popRow(pop, "alarm-clock", t("reminders_title"), () => openReminderEditor(plugin, task, remRow));
+    if (plugin.settings.visibleProperties.length) {
+      pop.createDiv({ cls: "bt-plus-sep" });
+      for (const key of plugin.settings.visibleProperties) {
+        const raw = task.properties && Object.prototype.hasOwnProperty.call(task.properties, key) ? task.properties[key] : null;
+        const cur = isPropertyScalar(raw) ? raw : null;
+        const label = `${key}: ${cur !== null ? String(cur) : t("prop_unset")}`;
+        const propRow = popRow(pop, "sliders-horizontal", label, () => {
+          const suggestions = collectPropertyValues(plugin.index.all(), plugin.settings.taskDefaultProperties, key);
+          openPropertyValuePicker(propRow, key, cur, suggestions, (next) => {
+            close();
+            void plugin.setTaskProperty(task, key, next);
+          });
+        });
+      }
+    }
     pop.createDiv({ cls: "bt-plus-sep" });
 
     const mvRow = popRow(pop, "corner-up-right", t("menu_move_project"), () => openMovePicker(plugin, task, mvRow, close));

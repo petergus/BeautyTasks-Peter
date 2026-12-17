@@ -141,6 +141,7 @@ export type MetaColorKey =
 export interface BeautyTasksSettings {
   itemsFolder: string;
   taskDefaultProperties: Record<string, PropertyScalar>;
+  visibleProperties: string[];
   taskStorageMode: "global" | "project" | "subfolder";
   projectTasksSubfolder: string;
   projectNameMode: "filename" | "property" | "folder";
@@ -217,6 +218,7 @@ export interface BeautyTasksSettings {
 export const DEFAULT_SETTINGS: BeautyTasksSettings = {
   itemsFolder: "BeautyTasks/Items",
   taskDefaultProperties: {},
+  visibleProperties: [],
   taskStorageMode: "global",
   projectTasksSubfolder: "Tasks",
   projectNameMode: "filename",

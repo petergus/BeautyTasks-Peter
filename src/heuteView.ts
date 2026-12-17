@@ -9,6 +9,7 @@ import { Task, NavSection, Priority } from "./types";
 import { todayStr, combineDT, dateOf, groupLabel } from "./format";
 import { openDatePicker } from "./datePicker";
 import { listProjectsAndAreas, projectLabel, listManaged, isAreaPath, isInboxLink, baseName, openTaskNote, INBOX_KEY, ProjLists } from "./taskService";
+import { collectPropertyValues, openPropertyValuePicker } from "./taskProperties";
 import { listFilters, readFilter, FilterItem } from "./filterService";
 import { applyFilter, countFilter, filterTasks, hasCriteria, sortTasks, groupTasks, dateColumnKeys, visibleRows, planDiff, agendaOwnRow, effectiveSubtasks, sortSubtasks, DEFAULT_CRITERIA, FilterGroup, FilterSort, PageLayout, LAYOUTS, SortDir, SubtaskDisplay, ViewOptions } from "./filterEngine";
 import { FilterModal } from "./filterModal";
@@ -1650,6 +1651,7 @@ function sigLookup(ctx: PageCtx): SigLookup {
     expanded: (p) => subsExpanded(ctx, p, subs),
     hasNoteBody: (p) => idx.hasNoteBody(p),
     noteSnippet: (p) => idx.noteSnippetOf(p),
+    visibleProperties: ctx.plugin.settings.visibleProperties,
   };
 }
 
@@ -1681,7 +1683,7 @@ function noteHeadSig(plugin: BeautyTasksPlugin, path: string | null): string {
 /** Einstellungen, die in JEDER Zeile stecken (und beim Patchen nicht neu gelesen würden). */
 function settingsSig(plugin: BeautyTasksPlugin): string {
   const s = plugin.settings;
-  return [s.showDescriptionInList, s.showNoteBodyInList, s.metaTheme, s.chipsIconsOnly, s.locale].join(",");
+  return [s.showDescriptionInList, s.showNoteBodyInList, s.visibleProperties.join("|"), s.metaTheme, s.chipsIconsOnly, s.locale].join(",");
 }
 
 /** Versucht, die bereits gezeichnete Liste in `c` nur nachzufüllen. true = erledigt,
@@ -1775,6 +1777,7 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
     hasNoteBody: plugin.index.hasNoteBody(task.path),
     noteSnippet: plugin.index.noteSnippetOf(task.path),
     showNoteSnippet: plugin.settings.showNoteBodyInList,
+    visibleProperties: plugin.settings.visibleProperties,
     impliedDate: opts.impliedDate, deadlineImplied: opts.deadlineImplied, hideProject: opts.hideProject,
     parentTitle: task.parent ? plugin.index.get(task.parent)?.title : undefined,
     comments: plugin.index.commentsOf(task.path),
@@ -1919,6 +1922,25 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
   // das gleichnamige. Selektives Ausblenden verwirrt, sobald eine Aufgabe mehrere Labels hat (anders als
   // beim @Projekt-Backlink, wo eine Aufgabe genau ein Projekt hat).
   for (const l of plan.labels) meta.createSpan({ cls: "bt-chip bt-label" }).createSpan({ cls: "bt-meta-txt", text: l });
+  for (const prop of plan.customProps) {
+    const badge = meta.createSpan({
+      cls: "bt-prop-badge",
+      attr: { role: "button", tabindex: "0" },
+    });
+    badge.createSpan({ cls: "bt-prop-k", text: prop.key + ":" });
+    badge.createSpan({ cls: "bt-prop-v", text: String(prop.value) });
+    if (!trash) {
+      const editProp = (e: Event): void => {
+        e.stopPropagation();
+        const suggestions = collectPropertyValues(plugin.index.all(), plugin.settings.taskDefaultProperties, prop.key);
+        openPropertyValuePicker(badge, prop.key, prop.value, suggestions, (next) => {
+          void plugin.setTaskProperty(task, prop.key, next);
+        });
+      };
+      badge.onclick = editProp;
+      badge.onkeydown = (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); editProp(e); } };
+    }
+  }
   // Kommentare/Anhänge: Büroklammer + dezente Anzahl. Klick öffnet die Aufgabe.
   if (plan.comments) {
     const chip = meta.createSpan({ cls: "bt-comments" });

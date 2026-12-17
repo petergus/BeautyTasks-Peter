@@ -90,6 +90,15 @@ describe("rowSig – Werte, die nicht in der Aufgabe stehen", () => {
     expect(rowSig(BASIS, look({ noteSnippet: () => "Neu" }))).not.toBe(rowSig(BASIS, look({ noteSnippet: () => "Alt" })));
   });
 
+  it("bemerkt Änderungen an angezeigten Custom-Properties und ignoriert andere", () => {
+    const a = { ...BASIS, properties: { owner: "human", hidden: "a" } } as Task;
+    const b = { ...BASIS, properties: { owner: "agent", hidden: "a" } } as Task;
+    const c = { ...BASIS, properties: { owner: "human", hidden: "b" } } as Task;
+    const vis = look({ visibleProperties: ["owner"] });
+    expect(rowSig(a, vis)).not.toBe(rowSig(b, vis));
+    expect(rowSig(a, vis)).toBe(rowSig(c, vis));
+  });
+
   it("bemerkt, wenn die Elternaufgabe umbenannt wird – ihr Titel steht in der Zeile", () => {
     const umbenannt = look({ title: () => "Anderer Elterntitel" });
     expect(rowSig(BASIS, umbenannt)).not.toBe(rowSig(BASIS, look()));

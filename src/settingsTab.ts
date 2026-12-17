@@ -8,7 +8,7 @@ import { DEFAULT_CALENDAR_NAME, CalendarInfo } from "./gcalSync";
 import { FieldId, FIELD_IDS, normalizeFieldName, allFieldNames } from "./fieldNames";
 import { PlanTabId, readPlanTabs, dailyNotesEnabled, forceListLeft } from "./planTabs";
 import { t } from "./i18n";
-import { bindPropertyRules, propertyRules } from "./taskProperties";
+import { bindPropertyRules, parsePropertyKeyList, propertyRules } from "./taskProperties";
 import { folderPrefix, setProjectNaming, taskFolderPath } from "./taskService";
 import { tip } from "./tooltip";
 
@@ -443,6 +443,18 @@ export class BeautyTasksSettingTab extends PluginSettingTab {
         bindPropertyRules(input.inputEl, propertyRules(p.settings.taskDefaultProperties, false), false, (rules) => {
           p.settings.taskDefaultProperties = propertyRules(rules, false);
           void p.saveSettings();
+        });
+      });
+
+    new Setting(containerEl).setName(t("set_visible_properties"))
+      .setDesc(t("set_visible_properties_desc")).addText((input) => {
+        input.setPlaceholder("owner, created_by");
+        input.setValue(p.settings.visibleProperties.join(", "));
+        input.inputEl.addEventListener("change", () => {
+          p.settings.visibleProperties = parsePropertyKeyList(input.getValue());
+          input.setValue(p.settings.visibleProperties.join(", "));
+          void p.saveSettings();
+          p.renderAll();
         });
       });
 
