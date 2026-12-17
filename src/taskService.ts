@@ -535,6 +535,7 @@ export const isInboxLink = (project: string | null | undefined): boolean =>
  *  bei jeder Index-Meldung – bei jedem Häkchen also, wo sich hier nichts geändert haben kann. */
 type ProjectNaming = Pick<BeautyTasksSettings, "projectNameMode" | "projectNameProperty"> & {
   excludeFolders?: readonly string[];
+  projectsFolder?: string;
 };
 const projectNaming = new WeakMap<App, ProjectNaming>();
 
@@ -564,10 +565,11 @@ export function projectName(file: TFile, fm: Record<string, unknown> | undefined
   return file.basename;
 }
 
-const pendingProjectTypes = new WeakMap<TFile, ProjItem["type"]>();
+interface PendingProject { type: ProjItem["type"]; name?: string }
+const pendingProjects = new WeakMap<TFile, PendingProject>();
 
-export function rememberCreatedProject(file: TFile, type: ProjItem["type"]): void {
-  pendingProjectTypes.set(file, type);
+export function rememberCreatedProject(file: TFile, type: ProjItem["type"], name?: string): void {
+  pendingProjects.set(file, { type, name });
   projScan.clear();
 }
 
@@ -577,12 +579,13 @@ const projScan = new ScanCache<ProjItem>(isProjectType, (app) => {
   return app.vault.getMarkdownFiles().flatMap((f) => {
     if (exclude.some((prefix) => isUnderPrefix(f.path, prefix))) return [];
     const fm = app.metadataCache.getFileCache(f)?.frontmatter;
-    if (fm) pendingProjectTypes.delete(f);
-    const ty: unknown = fm ? fm[fieldKey("type")] : pendingProjectTypes.get(f);
+    const pending = fm ? undefined : pendingProjects.get(f);
+    if (fm) pendingProjects.delete(f);
+    const ty: unknown = fm ? fm[fieldKey("type")] : pending?.type;
     const type: "project" | "area" | null = ty === "area" ? "area" : ty === "project" ? "project" : null;
     if (!type) return [];
     return [{
-      name: projectName(f, fm, settings), path: f.path, type,
+      name: (!fm && pending?.name) ? pending.name : projectName(f, fm, settings), path: f.path, type,
       // Bereiche immer circle-small (per CSS gefüllt), unabhängig vom icon-Frontmatter.
       // Projekte: eigenes icon-Frontmatter respektieren, sonst Default „folder".
       icon: type === "area" ? "circle-small" : (typeof fm?.icon === "string" && fm.icon ? fm.icon : "folder"),
@@ -690,20 +693,63 @@ export function listManaged(app: App): { active: ProjItem[]; archived: ProjItem[
   return { active, archived };
 }
 
+const PROJECT_FM_RESERVED = new Set(["id", "status", "color", "description", "nav_hidden", "created"]);
+
+function writableProjectNameProperty(naming?: ProjectNaming): string | null {
+  const key = (naming?.projectNameProperty ?? "title").trim();
+  if (!key || key === fieldKey("type") || PROJECT_FM_RESERVED.has(key.toLowerCase())) return null;
+  return key;
+}
+
 /** Neues Projekt (oder mit asArea=true direkt einen Bereich) anlegen; gibt den Pfad
  *  zurück. Bereiche entstehen sonst per Umwandeln eines Projekts (setProjectType). */
 export async function createProjectNote(app: App, settings: BeautyTasksSettings, name: string, asArea = false, color: string | null = null, hidden = false, description = ""): Promise<string> {
-  const folder = settings.projectsFolder;
-  await ensureFolder(app, folder);
-  const base = slugify(name);
-  let dest = normalizePath(folder + "/" + base + ".md");
-  let n = 2;
-  while (app.vault.getAbstractFileByPath(dest)) { dest = normalizePath(folder + "/" + base + " " + n + ".md"); n++; if (n > 200) break; }
-  const fm = buildFrontmatter({ [fieldKey("type")]: asArea ? "area" : "project", id: newId("p"), status: "active", color: color ?? undefined, description: description.trim() || undefined, nav_hidden: hidden ? true : undefined, created: todayIso() });
-  // Kein „# Name" mehr im Body: Der Name kommt aus dem Dateinamen, die Überschrift wäre redundant –
-  // und der Body gehört ab hier vollständig dem Nutzer (s. „Projektnotiz öffnen").
+  const folder = folderPrefix(settings.projectsFolder);
+  if (folder) await ensureFolder(app, folder);
+  const displayName = name.trim();
+  const base = slugify(displayName);
+  const mode = settings.projectNameMode;
+  let dest: string;
+  let pendingName: string | undefined;
+
+  if (mode === "folder") {
+    let projectDir = normalizePath((folder ? folder + "/" : "") + base);
+    let n = 2;
+    while (app.vault.getAbstractFileByPath(projectDir)) {
+      projectDir = normalizePath((folder ? folder + "/" : "") + base + " " + n);
+      n++;
+      if (n > 200) break;
+    }
+    await ensureFolder(app, projectDir);
+    dest = normalizePath(projectDir + "/" + (asArea ? "AREA.md" : "PROJECT.md"));
+    pendingName = projectDir.split("/").pop() ?? base;
+  } else {
+    dest = normalizePath((folder ? folder + "/" : "") + base + ".md");
+    let n = 2;
+    while (app.vault.getAbstractFileByPath(dest)) { dest = normalizePath((folder ? folder + "/" : "") + base + " " + n + ".md"); n++; if (n > 200) break; }
+  }
+
+  const fmObj: Record<string, unknown> = {
+    [fieldKey("type")]: asArea ? "area" : "project",
+    id: newId("p"),
+    status: "active",
+    color: color ?? undefined,
+    description: description.trim() || undefined,
+    nav_hidden: hidden ? true : undefined,
+    created: todayIso(),
+  };
+  if (mode === "property" && displayName) {
+    const propKey = writableProjectNameProperty(settings);
+    if (propKey) {
+      fmObj[propKey] = displayName;
+      pendingName = displayName;
+    }
+  }
+  const fm = buildFrontmatter(fmObj);
+  // Kein „# Name" mehr im Body: Der Name kommt aus dem Dateinamen (bzw. Frontmatter/Ordner), die
+  // Überschrift wäre redundant – und der Body gehört ab hier vollständig dem Nutzer.
   const file = await app.vault.create(dest, fm + "\n");
-  rememberCreatedProject(file, asArea ? "area" : "project");
+  rememberCreatedProject(file, asArea ? "area" : "project", pendingName);
   return dest;
 }
 
@@ -757,20 +803,78 @@ export async function setProjectDescription(app: App, path: string, description:
   });
 }
 
-/** Projekt umbenennen: Datei umbenennen (Obsidian aktualisiert Links) + ggf. die H1-Überschrift,
- *  solange sie noch den alten Namen trägt (s. retitleHeading). */
-export async function renameProjectNote(app: App, path: string, newName: string): Promise<string | null> {
+/** Projekt umbenennen: folgt `projectNameMode` – Dateiname (Default), konfigurierte
+ *  Frontmatter-Eigenschaft (`property`) oder eigener Projekt-Ordner (`folder`). Passt ggf.
+ *  eine noch unveränderte H1-Überschrift mit an (s. retitleHeading). */
+export async function renameProjectNote(app: App, path: string, newName: string, settings?: ProjectNaming): Promise<string | null> {
   const file = app.vault.getAbstractFileByPath(path);
   if (!(file instanceof TFile)) return null;
+  const trimmed = newName.trim();
+  if (!trimmed) return null;
+  const naming = settings ?? projectNaming.get(app);
+  const mode = naming?.projectNameMode ?? "filename";
+
+  if (mode === "property") {
+    const propKey = writableProjectNameProperty(naming);
+    if (!propKey) return null;
+    const oldDisplay = projectName(file, app.metadataCache.getFileCache(file)?.frontmatter, naming);
+    if (trimmed === oldDisplay) return trimmed;
+    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => { fm[propKey] = trimmed; });
+    await retitleHeading(app, file, oldDisplay, trimmed);
+    return trimmed;
+  }
+
+  const base = slugify(trimmed);
+  if (!base) return null;
+
+  const slash = file.path.lastIndexOf("/");
+  const parentPath = slash >= 0 ? file.path.slice(0, slash) : "";
+
+  if (mode === "folder") {
+    if (parentPath) {
+      const projectsRoot = folderPrefix(naming?.projectsFolder);
+      if (projectsRoot && parentPath === projectsRoot) return null;
+      const parentFolder = file.parent ?? app.vault.getAbstractFileByPath(parentPath);
+      if (!(parentFolder instanceof TFolder)) return null;
+      // Only rename the enclosing folder when no other project/area note shares it directly.
+      const siblingFromFolder = Array.isArray(parentFolder.children) && parentFolder.children.some((child) =>
+        child instanceof TFile && child !== file && child.extension === "md"
+        && isProjectType(app.metadataCache.getFileCache(child)?.frontmatter?.[fieldKey("type")]));
+      const siblingFromCatalog = allProjItems(app).some((item) => {
+        if (item.path === file.path) return false;
+        const idx = item.path.lastIndexOf("/");
+        return (idx >= 0 ? item.path.slice(0, idx) : "") === parentPath;
+      });
+      if (siblingFromFolder || siblingFromCatalog) return null;
+      const parentSlash = parentPath.lastIndexOf("/");
+      const oldFolderName = parentSlash >= 0 ? parentPath.slice(parentSlash + 1) : parentPath;
+      if (base === oldFolderName) return oldFolderName;
+      const grandParent = parentSlash >= 0 ? parentPath.slice(0, parentSlash) : "";
+      const nextDir = normalizePath((grandParent ? grandParent + "/" : "") + base);
+      const existing = app.vault.getAbstractFileByPath(nextDir);
+      const grandParentFolder = grandParent
+        ? app.vault.getAbstractFileByPath(grandParent)
+        : (typeof app.vault.getRoot === "function" ? app.vault.getRoot() : null);
+      const dirCollision = (existing && existing !== parentFolder)
+        || (grandParentFolder instanceof TFolder && Array.isArray(grandParentFolder.children)
+          && grandParentFolder.children.some((c) => c !== parentFolder && c.name?.toLowerCase() === base.toLowerCase()));
+      if (dirCollision) return null;
+      await app.fileManager.renameFile(parentFolder, nextDir);
+      const fileName = file.name || file.path.slice(slash + 1);
+      const renamed = app.vault.getAbstractFileByPath(normalizePath(nextDir + "/" + fileName));
+      if (renamed instanceof TFile) await retitleHeading(app, renamed, oldFolderName, trimmed);
+      return base;
+    }
+  }
+
   const oldName = file.basename;   // vor dem Umbenennen merken – danach heißt die Datei anders
-  const base = slugify(newName);
-  if (!base || base === file.basename) return file.basename;
-  const dir = file.parent?.path ?? "";
-  const dest = normalizePath((dir ? dir + "/" : "") + base + ".md");
-  if (app.vault.getAbstractFileByPath(dest)) return null;   // Namenskollision
+  if (base === file.basename) return file.basename;
+  const dest = normalizePath((parentPath ? parentPath + "/" : "") + base + ".md");
+  const existing = app.vault.getAbstractFileByPath(dest);
+  if (existing && existing !== file) return null;   // Namenskollision
   await app.fileManager.renameFile(file, dest);
   const renamed = app.vault.getAbstractFileByPath(dest);
-  if (renamed instanceof TFile) await retitleHeading(app, renamed, oldName, newName);
+  if (renamed instanceof TFile) await retitleHeading(app, renamed, oldName, trimmed);
   return base;
 }
 

@@ -1322,10 +1322,14 @@ export default class BeautyTasksPlugin extends Plugin {
     this.refreshOnChange(path);
     await setProjectColor(this.app, path, color);
   }
-  /** Umbenennen löst ein vault-„rename" aus -> der Index benachrichtigt bereits; zur
-   *  Sicherheit zusätzlich neu zeichnen. Gibt Basename zurück oder null bei Kollision. */
+  /** Umbenennen löst ein vault-„rename" (Dateiname/Ordner) bzw. Frontmatter-Änderung (Eigenschaft)
+   *  aus -> zur Sicherheit zusätzlich neu zeichnen. Gibt den neuen Namen zurück oder null bei Kollision. */
   async renameProject(path: string, newName: string): Promise<string | null> {
-    const r = await renameProjectNote(this.app, path, newName);
+    const current = projectItem(this.app, path)?.name;
+    if (this.settings.projectNameMode === "property" && newName.trim() && newName.trim() !== current) {
+      this.refreshOnChange(path);
+    }
+    const r = await renameProjectNote(this.app, path, newName, this.settings);
     this.renderAll();
     return r;
   }
