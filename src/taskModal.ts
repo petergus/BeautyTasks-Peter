@@ -1,7 +1,7 @@
 import { Modal, TFile, Notice, setIcon, Platform, HoverPopover, Component, MarkdownRenderer } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { Task, TaskStatus } from "./types";
-import { createTaskNote, moveTaskNoteToProject, listProjectsAndAreas, projectLabel, projectWikiLink, knownProjectNames, createProjectNote, todayIso, ensureCanonicalFm, isInboxLink, copyTaskLink, setTaskTitle, TaskFields, EditScope } from "./taskService";
+import { createTaskNote, reassignTaskProject, validateTaskDestination, snapshotSubtree, listProjectsAndAreas, projectLabel, projectWikiLink, knownProjectNames, createProjectNote, todayIso, ensureCanonicalFm, isInboxLink, copyTaskLink, setTaskTitle, TaskFields, EditScope } from "./taskService";
 import { formatDateTime, combineDT } from "./format";
 import { openPopover, popRow } from "./popover";
 import { applyQuickEntry, emptyQuickEntryState, escapeTriggers, extractLiteralTokens, QuickEntryState } from "./quickEntry";
@@ -544,7 +544,11 @@ export class TaskModal extends Modal {
   private async duplicate(): Promise<void> {
     const title = this.titleValue();
     if (!title) { new Notice(t("err_enter_taskname")); return; }
-    await this.persist();   // laufende Bearbeitung sichern, bevor kopiert wird
+    // Capture the subtree BEFORE persist() potentially moves files and invalidates old parent paths.
+    const srcPath = this.existing?.path;
+    const subtree = srcPath ? snapshotSubtree(this.editScope.index, srcPath) : null;
+    try { await this.persist(); } catch { return; }   // laufende Bearbeitung sichern, bevor kopiert wird
+    const copyProject = this.editScope.target ? undefined : (isInboxLink(this.f.project) ? null : (this.f.project ?? null));
     const file = await createTaskNote(this.app, this.plugin.settings, {
       ...this.f, customProperties: this.existing?.properties, title: title + " " + t("copy_suffix"), status: firstOpenStatus(),
       titleInFrontmatter: this.existing?.titleInFm,   // Kopie hält es wie das Original
@@ -553,7 +557,11 @@ export class TaskModal extends Modal {
     await this.log.flush(file);
     // Unteraufgaben (rekursiv) mitkopieren, verankert an der neuen Hauptkopie –
     // die Rekursion lebt in main.ts (gemeinsam mit dem Zeilen-Kontextmenü).
-    if (this.existing) await this.plugin.duplicateSubtree(this.existing.path, file.path, { target: this.editScope.target, from: this.editScope.index });
+    if (srcPath && subtree) {
+      await this.plugin.duplicateSubtree(srcPath, file.path, {
+        target: this.editScope.target, from: subtree, project: copyProject,
+      });
+    }
     new Notice(t("msg_duplicated"));
     this.close();
   }
@@ -772,8 +780,23 @@ export class TaskModal extends Modal {
       const file = this.app.vault.getAbstractFileByPath(this.existing.path);
       if (file instanceof TFile) {
         const prevProject = isInboxLink(this.existing.project) ? null : this.existing.project;
-        const nextProject = isInboxLink(this.f.project) ? null : (this.f.project ?? null);
-        const updateProject = this.projectPicked || nextProject !== prevProject;
+        const rawNextProject = isInboxLink(this.f.project) ? null : (this.f.project ?? null);
+        const updateProject = this.projectPicked || rawNextProject !== prevProject;
+        let nextProject = rawNextProject;
+        if (updateProject && !this.editScope.target && this.plugin.settings.taskStorageMode !== "global") {
+          try {
+            nextProject = validateTaskDestination(this.app, this.plugin.settings, rawNextProject).project;
+          } catch (error) {
+            this.persisted = false;
+            new Notice(t("err_task_move", error instanceof Error ? error.message : String(error)));
+            throw error;
+          }
+        }
+        const descendantFiles = updateProject && !this.editScope.target
+          ? this.plugin.index.descendants(this.existing.path)
+              .map((d) => this.app.vault.getAbstractFileByPath(d.path))
+              .filter((df): df is TFile => df instanceof TFile)
+          : [];
         await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
           ensureCanonicalFm(fm);   // handgeschriebene Notiz beim ersten Editieren kanonisieren
           const set = (k: string, v: unknown) => {
@@ -799,10 +822,12 @@ export class TaskModal extends Modal {
         if (title !== this.existing.title) await setTaskTitle(this.app, file, title);
         if (updateProject && !this.editScope.target) {
           try {
-            const nextPath = await moveTaskNoteToProject(this.app, this.plugin.settings, file, nextProject);
-            this.existing = { ...this.existing, path: nextPath, project: nextProject };
+            const res = await reassignTaskProject(this.app, this.plugin.settings, file, nextProject, descendantFiles, {
+              skipRootFrontmatter: true,
+            });
+            this.existing = { ...this.existing, path: res.path, project: res.project };
           } catch {
-            // Notice already shown by moveTaskNoteToProject; keep saved edits intact.
+            // Notice already shown; keep saved edits intact.
           }
         }
       }

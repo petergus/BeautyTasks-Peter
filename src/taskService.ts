@@ -354,6 +354,110 @@ export async function moveTaskNoteToProject(
   }
 }
 
+export function validateTaskDestination(
+  app: App, settings: BeautyTasksSettings, project: string | null | undefined, target?: NoteTarget,
+): { folder: string; project: string | null } {
+  const dest = resolveTaskDestination(app, settings, project, target);
+  if (dest.folder) {
+    let path = "";
+    for (const part of dest.folder.split("/")) {
+      path = path ? path + "/" + part : part;
+      const existing = app.vault.getAbstractFileByPath(path);
+      if (existing && !(existing instanceof TFolder)) throw new Error(t("err_task_folder_blocked", path));
+    }
+  }
+  return dest;
+}
+
+/** Freeze a task subtree from a live ChildSource before files move or re-index. */
+export function snapshotSubtree(source: ChildSource, rootPath: string): ChildSource {
+  const byParent = new Map<string, Task[]>();
+  const seen = new Set<string>([rootPath]);
+  const walk = (parentPath: string): void => {
+    const kids = source.children(parentPath);
+    byParent.set(parentPath, kids.map((k) => ({ ...k, labels: [...k.labels], reminders: [...k.reminders] })));
+    for (const kid of kids) {
+      if (seen.has(kid.path)) continue;
+      seen.add(kid.path);
+      walk(kid.path);
+    }
+  };
+  walk(rootPath);
+  return { children: (parentPath: string) => byParent.get(parentPath) ?? [] };
+}
+
+function remapMovedParentLink(raw: unknown, movedPaths: ReadonlyMap<string, string>): string | null {
+  if (typeof raw !== "string") return null;
+  const target = projectLinkTarget(raw);
+  if (!target) return null;
+  const direct = movedPaths.get(target) ?? (target.endsWith(".md") ? undefined : movedPaths.get(target + ".md"));
+  if (direct) return target === direct ? null : raw.replace(target, direct);
+  if (!target.includes("/")) {
+    const key = baseName(target).toLowerCase();
+    const matches = [...movedPaths.entries()].filter(([oldPath]) => baseName(oldPath).toLowerCase() === key);
+    if (matches.length === 1 && target !== matches[0][1]) return raw.replace(target, matches[0][1]);
+  }
+  return null;
+}
+
+/** Reassign a task (and all its descendant subtasks) to a project or inbox:
+ *  validates the target destination BEFORE mutating any frontmatter, updates `project:`,
+ *  keeps `parent:` links intact across moves, and moves files when folder routing is enabled. */
+export async function reassignTaskProject(
+  app: App,
+  settings: BeautyTasksSettings,
+  file: TFile,
+  project: string | null | undefined,
+  descendants: readonly TFile[] = [],
+  opts: { skipRootFrontmatter?: boolean; target?: NoteTarget } = {},
+): Promise<{ path: string; project: string | null }> {
+  const assigned = isInboxLink(project) ? null : (project ?? null);
+  let nextProject = assigned;
+  if (!opts.target && settings.taskStorageMode !== "global") {
+    try {
+      nextProject = validateTaskDestination(app, settings, assigned).project;
+    } catch (error) {
+      new Notice(t("err_task_move", error instanceof Error ? error.message : String(error)));
+      throw error;
+    }
+  }
+
+  const movedPaths = new Map<string, string>();
+  const oldRootPath = file.path;
+  if (!opts.skipRootFrontmatter) {
+    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+      ensureCanonicalFm(fm);
+      if (nextProject) fm.project = projectWikiLink(nextProject); else delete fm.project;
+    });
+  }
+  let nextRootPath = file.path;
+  try {
+    nextRootPath = await moveTaskNoteToProject(app, settings, file, nextProject, opts.target);
+  } catch {
+    nextRootPath = file.path;
+  }
+  if (nextRootPath !== oldRootPath) movedPaths.set(oldRootPath, nextRootPath);
+
+  for (const child of descendants) {
+    if (child === file) continue;
+    const oldChildPath = child.path;
+    await app.fileManager.processFrontMatter(child, (fm: Record<string, unknown>) => {
+      ensureCanonicalFm(fm);
+      if (nextProject) fm.project = projectWikiLink(nextProject); else delete fm.project;
+      const remappedParent = remapMovedParentLink(fm.parent, movedPaths);
+      if (remappedParent) fm.parent = remappedParent;
+    });
+    try {
+      const nextChildPath = await moveTaskNoteToProject(app, settings, child, nextProject, opts.target);
+      if (nextChildPath !== oldChildPath) movedPaths.set(oldChildPath, nextChildPath);
+    } catch {
+      // Notice already shown by moveTaskNoteToProject; continue migrating remaining descendants.
+    }
+  }
+
+  return { path: nextRootPath, project: nextProject };
+}
+
 /** Neue Aufgaben-Notiz anlegen (kollisionssicherer Dateiname). */
 export async function createTaskNote(app: App, settings: BeautyTasksSettings, f: TaskFields, target?: NoteTarget): Promise<TFile> {
   const status = f.status ?? firstOpenStatus();

@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { App, TFile, TFolder } from "obsidian";
-import { moveTaskNoteToProject } from "../src/taskService";
+import { moveTaskNoteToProject, reassignTaskProject, validateTaskDestination, snapshotSubtree } from "../src/taskService";
 import { EFFECTIVE_DEFAULTS } from "../src/settingsDelta";
-import type { BeautyTasksSettings } from "../src/types";
+import type { BeautyTasksSettings, Task } from "../src/types";
 
 const first = "First/PROJECT.md";
 const second = "Second/PROJECT.md";
@@ -47,9 +47,11 @@ function fixture() {
   syncChildren();
 
   const renames: { from: string; to: string }[] = [];
-  const addFile = (path: string): TFile => {
+  const frontmatters = new Map<string, Record<string, unknown>>();
+  const addFile = (path: string, fm: Record<string, unknown> = {}): TFile => {
     const file = makeFile(path);
     files.set(path, file);
+    frontmatters.set(path, { ...fm });
     syncChildren();
     return file;
   };
@@ -72,10 +74,20 @@ function fixture() {
       },
     },
     fileManager: {
+      processFrontMatter: async (file: TFile, fn: (fm: Record<string, unknown>) => void) => {
+        const fm = frontmatters.get(file.path) ?? {};
+        fn(fm);
+        frontmatters.set(file.path, fm);
+      },
       renameFile: async (file: TFile, nextPath: string) => {
         if (files.has(nextPath)) throw new Error("File already exists");
         const oldPath = file.path;
         files.delete(oldPath);
+        const oldFm = frontmatters.get(oldPath);
+        if (oldFm) {
+          frontmatters.delete(oldPath);
+          frontmatters.set(nextPath, oldFm);
+        }
         const name = nextPath.split("/").pop()!;
         const dot = name.lastIndexOf(".");
         file.path = nextPath;
@@ -95,7 +107,7 @@ function fixture() {
   } as unknown as App;
 
   const settings: BeautyTasksSettings = { ...EFFECTIVE_DEFAULTS };
-  return { app, settings, files, renames, addFile, addFolder };
+  return { app, settings, files, frontmatters, renames, addFile, addFolder };
 }
 
 describe("moveTaskNoteToProject", () => {
@@ -199,5 +211,97 @@ describe("moveTaskNoteToProject", () => {
     await expect(moveTaskNoteToProject(app, settings, task, first)).rejects.toThrow(/relative/);
     expect(task.path).toBe("First/Tasks/Safe.md");
     expect(renames).toEqual([]);
+  });
+});
+
+describe("reassignTaskProject and validateTaskDestination", () => {
+  it("pre-validates destination before modifying frontmatter on root or descendants", async () => {
+    const { app, settings, frontmatters, renames, addFile, addFolder } = fixture();
+    settings.taskStorageMode = "subfolder";
+    addFolder("First/Tasks");
+    const parent = addFile("First/Tasks/Parent.md", { type: "task", project: `[[${first}]]` });
+    const child = addFile("First/Tasks/Child.md", { type: "task", project: `[[${first}]]`, parent: "[[First/Tasks/Parent.md]]" });
+
+    // File blocking target folder segment must abort before any frontmatter write.
+    addFile("Second/Tasks");
+    expect(() => validateTaskDestination(app, settings, second)).toThrow(/already exists/);
+    await expect(reassignTaskProject(app, settings, parent, second, [child])).rejects.toThrow(/already exists/);
+    expect(frontmatters.get(parent.path)?.project).toBe(`[[${first}]]`);
+    expect(frontmatters.get(child.path)?.project).toBe(`[[${first}]]`);
+    expect(renames).toEqual([]);
+  });
+
+  it("cascades project frontmatter, folder moves, and parent links across multi-level subtasks", async () => {
+    const { app, settings, frontmatters, addFile, addFolder } = fixture();
+    settings.taskStorageMode = "subfolder";
+    addFolder("First/Tasks");
+    const parent = addFile("First/Tasks/Parent.md", { type: "task", project: `[[${first}]]` });
+    const child = addFile("First/Tasks/Child.md", {
+      type: "task", project: `[[${first}]]`, parent: "[[First/Tasks/Parent.md]]",
+    });
+    const grandchild = addFile("First/Tasks/Grandchild.md", {
+      type: "task", project: `[[${first}]]`, parent: "[[Child]]",
+    });
+
+    const res = await reassignTaskProject(app, settings, parent, second, [child, grandchild]);
+    expect(res).toEqual({ path: "Second/Tasks/Parent.md", project: second });
+    expect(parent.path).toBe("Second/Tasks/Parent.md");
+    expect(child.path).toBe("Second/Tasks/Child.md");
+    expect(grandchild.path).toBe("Second/Tasks/Grandchild.md");
+
+    expect(frontmatters.get(parent.path)?.project).toBe(`[[${second}]]`);
+    expect(frontmatters.get(child.path)?.project).toBe(`[[${second}]]`);
+    expect(frontmatters.get(child.path)?.parent).toBe("[[Second/Tasks/Parent.md]]");
+    expect(frontmatters.get(grandchild.path)?.project).toBe(`[[${second}]]`);
+    expect(frontmatters.get(grandchild.path)?.parent).toBe("[[Second/Tasks/Child.md]]");
+
+    // Unassigning moves the entire subtree to the inbox folder and clears project.
+    const inboxRes = await reassignTaskProject(app, settings, parent, null, [child, grandchild]);
+    expect(inboxRes).toEqual({ path: "BeautyTasks/Items/Parent.md", project: null });
+    expect(child.path).toBe("BeautyTasks/Items/Child.md");
+    expect(grandchild.path).toBe("BeautyTasks/Items/Grandchild.md");
+    expect(frontmatters.get(parent.path)?.project).toBeUndefined();
+    expect(frontmatters.get(child.path)?.project).toBeUndefined();
+    expect(frontmatters.get(child.path)?.parent).toBe("[[BeautyTasks/Items/Parent.md]]");
+    expect(frontmatters.get(grandchild.path)?.parent).toBe("[[BeautyTasks/Items/Child.md]]");
+  });
+
+  it("updates descendant project frontmatter without moving files in global mode", async () => {
+    const { app, settings, frontmatters, renames, addFile, addFolder } = fixture();
+    settings.taskStorageMode = "global";
+    addFolder("Custom");
+    const parent = addFile("Custom/Parent.md", { type: "task", project: `[[${first}]]` });
+    const child = addFile("Custom/Child.md", { type: "task", project: `[[${first}]]`, parent: "[[Custom/Parent.md]]" });
+
+    const res = await reassignTaskProject(app, settings, parent, second, [child]);
+    expect(res).toEqual({ path: "Custom/Parent.md", project: second });
+    expect(frontmatters.get("Custom/Parent.md")?.project).toBe(`[[${second}]]`);
+    expect(frontmatters.get("Custom/Child.md")?.project).toBe(`[[${second}]]`);
+    expect(renames).toEqual([]);
+  });
+});
+
+describe("snapshotSubtree", () => {
+  it("preserves subtree structure across source mutations and guards against cycles", () => {
+    const mk = (path: string, parent: string | null): Task => ({
+      id: path, path, title: path, titleInFm: true, status: "todo", priority: "normal",
+      due: null, dueTime: null, scheduled: null, scheduledTime: null, duration: null, start: null,
+      project: first, parent, labels: ["a"], description: "", recurrence: null, recurBasis: "due",
+      reminders: [], sortOrder: null, created: "", completed: null, cancelled: null, externalId: null,
+    });
+    const map = new Map<string, Task[]>([
+      ["First/Tasks/P.md", [mk("First/Tasks/C.md", "First/Tasks/P.md")]],
+      ["First/Tasks/C.md", [mk("First/Tasks/G.md", "First/Tasks/C.md"), mk("First/Tasks/P.md", "First/Tasks/C.md")]],
+      ["First/Tasks/G.md", []],
+    ]);
+    const live = { children: (p: string) => map.get(p) ?? [] };
+    const snap = snapshotSubtree(live, "First/Tasks/P.md");
+
+    // Mutate/clear live index (simulating file moves before re-index).
+    map.clear();
+
+    expect(snap.children("First/Tasks/P.md").map((t) => t.path)).toEqual(["First/Tasks/C.md"]);
+    expect(snap.children("First/Tasks/C.md").map((t) => t.path)).toEqual(["First/Tasks/G.md", "First/Tasks/P.md"]);
+    expect(snap.children("First/Tasks/G.md")).toEqual([]);
   });
 });
