@@ -28,7 +28,10 @@ Working fork of BeautyTasks (`petergus/BeautyTasks-Peter`, branch `phase1/folder
    - `TaskModal` exposes a directly visible **Open in note split** chip button for every existing task, including empty notes.
 7. **Dry-run "Audit / sync task locations" command (`audit-task-locations`)**
    - Scans non-template tasks against `taskStorageMode` using frontmatter `project:` as authoritative; opens a dry-run preview modal listing proposed moves, collision renames, and unresolved/blocked links before moving anything.
-8. **Performance & i18n**
+8. **Bulk task selection & actions (`BulkActions` / `BulkSelection`)**
+   - Header select toggle (`list-checks`) or `Shift+click` on any task row/card enters multi-select mode with range selection (`Shift+click`), individual toggle, and `Esc` to cancel.
+   - Bulk action bar supports rescheduling and setting priority across all selected tasks, automatically pruning stale/deleted paths before applying.
+9. **Performance & i18n**
    - `TaskIndex` caches body metadata (`commentCounts`, `noteBodies`, `noteSnippets`) by `${mtime}:${size}` across rebuilds and bounds cold-start reads in batches of 32; `noteBodySnippet` skips fenced code blocks and strips inline Markdown.
    - All fork and Phase 1 strings are translated across all 10 locales (`en`, `de`, `es`, `pt`, `fr`, `tr`, `zh`, `ru`, `ja`, `it`) and enforced by `tests/i18nCoverage.test.ts`.
 
@@ -39,6 +42,7 @@ Working fork of BeautyTasks (`petergus/BeautyTasks-Peter`, branch `phase1/folder
 | `src/taskService.ts` | Project naming/create/rename, `resolveTaskDestination`, `moveTaskNoteToProject`, `projectForFilePath`, task CRUD |
 | `src/taskProperties.ts` | Custom property parsing, validation, vault value collection, structured filter UI & matching |
 | `src/noteSplit.ts` | `NoteSplitController` lifecycle & `planNoteSplitKey` pure keyboard planner |
+| `src/bulkActions.ts` / `src/bulkSelection.ts` | Multi-select mode (`Shift+click` ranges), bulk action bar (reschedule/priority), stale-path pruning |
 | `src/locationAudit.ts` / `src/locationAuditModal.ts` | Pure dry-run planner (`planTaskLocationAudit`) & confirmation modal |
 | `src/taskIndex.ts` | Task index, `mtime`/`size`-cached bounded `readBodyMeta`, race guards |
 | `src/detailLog.ts` | Body/log splitting, fence-aware `extractNoteBody` & `noteBodySnippet` |

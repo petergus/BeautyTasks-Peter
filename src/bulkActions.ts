@@ -1,3 +1,4 @@
+import { viewPaths } from "./viewSelection";
 import { Menu, Notice, TFile } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import type { Task } from "./types";
@@ -16,6 +17,16 @@ export class BulkActions {
   constructor(private root: HTMLElement, private plugin: BeautyTasksPlugin) {}
 
   get active(): boolean { return !!this.selection; }
+
+  includes(path: string): boolean { return this.selection?.paths.has(path) ?? false; }
+
+  private selectAll(): void {
+    if (!this.active || this.busy) return;
+    const next = new BulkSelection();
+    for (const path of viewPaths(this.root)) next.paths.add(path);
+    this.selection = next;
+    this.paint();
+  }
 
   private rows(): HTMLElement[] {
     return Array.from(this.root.querySelectorAll<HTMLElement>(taskRows));
@@ -55,8 +66,17 @@ export class BulkActions {
     this.paint();
   }
 
+  private isLiveTask(path: string): boolean {
+    return !!this.plugin.index.get(path)
+      && this.plugin.app.vault.getAbstractFileByPath(path) instanceof TFile;
+  }
+
   highlight(): void {
     if (!this.selection) return;
+    if (this.selection.prune(path => this.isLiveTask(path))) {
+      this.paint();
+      return;
+    }
     this.root.querySelector(".bt-select-btn")?.setAttribute("aria-pressed", "true");
     for (const row of this.rows()) row.toggleClass("bt-picked", this.selection.paths.has(row.dataset.path!));
   }
@@ -68,6 +88,9 @@ export class BulkActions {
     bar.empty();
     const n = selection.paths.size;
     bar.createSpan({ text: t("filter_n_selected", n), attr: { "aria-live": "polite" } });
+    const all = bar.createEl("button", { text: t("bulk_all"), cls: "bt-select-all" });
+    all.disabled = this.busy;
+    all.onclick = () => this.selectAll();
     const date = bar.createEl("button", { text: t("sec_reschedule"), cls: "mod-cta" });
     const priority = bar.createEl("button", { text: t("chip_priority") });
     date.disabled = priority.disabled = !n || this.busy;
@@ -77,7 +100,7 @@ export class BulkActions {
     priority.onclick = e => {
       const menu = new Menu();
       for (const p of PRIOS) menu.addItem(item => item.setTitle(t(p.key)).onClick(() =>
-        this.apply(selection, async tasks => {
+        void this.apply(selection, async tasks => {
           for (const task of tasks) await this.plugin.setTaskPriority(task, p.value);
         })));
       menu.showAtMouseEvent(e);
@@ -94,12 +117,13 @@ export class BulkActions {
     this.busy = true;
     this.paint();
     try {
-      const tasks = Array.from(selection.paths, path => {
+      selection.prune(path => this.isLiveTask(path));
+      const tasks: Task[] = [];
+      for (const path of selection.paths) {
         const task = this.plugin.index.get(path);
-        if (!task || !(this.plugin.app.vault.getAbstractFileByPath(path) instanceof TFile)) throw new Error(path);
-        return task;
-      });
-      await update(tasks);
+        if (task && this.plugin.app.vault.getAbstractFileByPath(path) instanceof TFile) tasks.push(task);
+      }
+      if (tasks.length) await update(tasks);
       this.close();
     } catch (error) {
       new Notice(t("err_detail_save") + " " + String(error));

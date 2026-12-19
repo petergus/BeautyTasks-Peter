@@ -17,3 +17,15 @@ it("falls back to individual selection when the anchor disappears", () => {
   selection.toggle("c", ["b", "c"], true);
   expect([...selection.paths]).toEqual(["a", "c"]);
 });
+
+it("prunes stale paths and clears a stale anchor", () => {
+  const selection = new BulkSelection();
+  selection.toggle("a", ["a", "b", "c"], false);
+  selection.toggle("b", ["a", "b", "c"], false);
+  expect(selection.prune((p) => p !== "b")).toBe(true);
+  expect([...selection.paths]).toEqual(["a"]);
+  expect(selection.prune((p) => p === "a")).toBe(false);
+  // Stale anchor "b" was cleared, so shift-clicking "c" toggles only "c" (not range)
+  selection.toggle("c", ["a", "b", "c"], true);
+  expect([...selection.paths]).toEqual(["a", "c"]);
+});

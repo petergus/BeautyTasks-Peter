@@ -68,6 +68,7 @@ const FORK_KEYS = [
   "audit_collisions_note", "audit_moves_heading", "audit_issues_heading", "audit_collision_badge",
   "audit_move_btn", "audit_done", "audit_all_ok", "audit_global_noop",
   "note_split_open", "note_split_close", "msg_note_split_empty",
+  "bulk_select",
 ];
 
 describe("Fork- & Phase-1-Texte: in jeder Sprache übersetzt", () => {

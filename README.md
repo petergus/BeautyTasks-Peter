@@ -300,6 +300,8 @@ Projects and areas are the same kind of note (`type: project` / `type: area`), s
 
 **Companion Note Split** (toggle button in List, Board, and Calendar headers) opens a linked Markdown pane in Obsidian's **right sidebar** alongside your tasks without splitting your main workspace: single-click a task to view or edit its note without losing list focus, double-click to open the full task editor, or triage by keyboard (`↑`/`↓`/`j`/`k` to move, `Space` to complete, `Enter` to edit, `→`/`e` to jump into the note editor, `Esc` to close). Every existing task in the task edit modal also includes a direct **Open in note split** button, even when its note has no body yet.
 
+**Bulk task selection** (select button in the view header or `Shift+click` on any task row, card, or calendar item) lets you toggle individual tasks or select ranges (`Shift+click`) and **reschedule** or **change priority** in one batch (`Esc` exits selection mode).
+
 ## Google Calendar sync
 
 BeautyTasks can mirror every task that has a **due date** into Google Calendar, two-way: the **date and time** flow in both directions, while everything else (title, duration, reminders) is driven by Obsidian. It uses **your own** Google API credentials — no third-party server is involved, and your token stays in your vault.
