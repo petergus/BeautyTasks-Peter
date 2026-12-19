@@ -52,3 +52,40 @@ describe("Öffnen-Menü: in jeder Sprache übersetzt", () => {
     setLocale("en");
   });
 });
+
+const FORK_KEYS = [
+  "set_fork_build",
+  "set_task_storage", "set_task_storage_project", "set_task_storage_subfolder", "set_task_subfolder",
+  "err_task_folder_invalid", "err_task_project_unresolved", "err_task_create", "err_task_move", "err_task_folder_blocked",
+  "set_project_name_mode", "set_project_name_filename", "set_project_name_property", "set_project_name_folder", "set_project_title_key",
+  "set_task_default_properties", "set_task_default_properties_desc",
+  "set_visible_properties", "set_visible_properties_desc",
+  "prop_clear", "prop_custom_ph", "prop_unset",
+  "filter_properties", "filter_properties_desc", "err_task_properties",
+  "filter_prop_add", "filter_prop_key_ph", "filter_prop_val_ph",
+  "filter_prop_op_is", "filter_prop_op_is_not", "filter_prop_op_empty", "filter_prop_op_not_empty", "filter_prop_remove",
+  "cmd_audit_locations", "audit_title", "audit_summary", "audit_include_unassigned",
+  "audit_collisions_note", "audit_moves_heading", "audit_issues_heading", "audit_collision_badge",
+  "audit_move_btn", "audit_done", "audit_all_ok", "audit_global_noop",
+  "note_split_open", "note_split_close", "msg_note_split_empty",
+];
+
+describe("Fork- & Phase-1-Texte: in jeder Sprache übersetzt", () => {
+  it("liefert für jeden Fork-Schlüssel in allen neun Nicht-EN-Sprachen eine eigene Übersetzung", () => {
+    setLocale("en");
+    const en = new Map(FORK_KEYS.map((k) => [k, t(k)]));
+    for (const key of FORK_KEYS) {
+      expect(en.get(key), `en/${key} fehlt`).not.toBe(key);
+    }
+
+    for (const loc of LOCALES.filter((l) => l !== "en")) {
+      setLocale(loc);
+      for (const key of FORK_KEYS) {
+        const s = t(key);
+        expect(s, `${loc}/${key} fehlt`).not.toBe(key);
+        expect(s, `${loc}/${key} fällt auf Englisch zurück`).not.toBe(en.get(key));
+      }
+    }
+    setLocale("en");
+  });
+});
