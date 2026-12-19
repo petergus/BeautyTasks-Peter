@@ -575,6 +575,7 @@ export class TaskModal extends Modal {
         row("copy", t("menu_duplicate"), () => void this.duplicate());
         pop.createDiv({ cls: "bt-plus-sep" });
         row("link", t("menu_copy_link"), () => this.copyLink());
+        row("panel-right", t("menu_open_note_split"), () => this.openInNoteSplit());
         row("file-text", t("menu_open_task_note"), () => this.openInObsidian());
         if (!Platform.isMobile) row("external-link", t("menu_open_editor"), () => this.openInEditor());
         if (!Platform.isMobile) { pop.createDiv({ cls: "bt-plus-sep" }); row("printer", t("menu_print"), () => this.printTask()); }
@@ -617,6 +618,13 @@ export class TaskModal extends Modal {
   /** Obsidian-Deeplink zur Aufgabe kopieren (gemeinsame Implementierung in taskService). */
   private copyLink(): void {
     if (this.existing) copyTaskLink(this.app, this.existing.path);
+  }
+
+  /** Aufgaben-Notiz im Companion-Notiz-Split öffnen (auch wenn sie noch keinen Body hat). */
+  private openInNoteSplit(): void {
+    if (!this.existing) return;
+    void this.plugin.openTaskInNoteSplit(this.existing.path, { focus: true });
+    this.close();
   }
 
   /** Aufgaben-Notiz in einem neuen Obsidian-Tab öffnen. */

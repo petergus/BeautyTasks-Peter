@@ -982,10 +982,11 @@ export default class BeautyTasksPlugin extends Plugin {
   syncNoteSplitHighlight(): void {
     const active = this.noteSplitActive();
     const cur = active ? this.noteSplitPath : null;
+    const sel = ".bt-task[data-path], .bt-calview-chip[data-path], .bt-calview-block[data-path], .bt-calview-panel-card[data-path]";
     for (const view of this.mainViews()) {
       const root = view.contentEl;
       if (!root) continue;
-      root.querySelectorAll<HTMLElement>(".bt-task[data-path]").forEach((el) => {
+      root.querySelectorAll<HTMLElement>(sel).forEach((el) => {
         el.toggleClass("is-note-selected", !!cur && el.dataset.path === cur);
       });
       root.querySelectorAll<HTMLElement>(".bt-note-split-btn").forEach((btn) => {
@@ -994,6 +995,11 @@ export default class BeautyTasksPlugin extends Plugin {
         tip(btn, active ? t("note_split_close") : t("note_split_open"));
       });
     }
+  }
+
+  focusNoteSplit(): void {
+    if (!this.refreshNoteSplitAlive() || !this.noteSplitLeaf) return;
+    this.app.workspace.setActiveLeaf(this.noteSplitLeaf, { focus: true });
   }
 
   async openTaskInNoteSplit(path: string, opts: { focus?: boolean; sourceLeaf?: WorkspaceLeaf } = {}): Promise<void> {
@@ -1017,6 +1023,7 @@ export default class BeautyTasksPlugin extends Plugin {
       if (!opts.focus && !Platform.isMobile && srcLeaf) {
         await this.app.workspace.revealLeaf(this.noteSplitLeaf!);
         this.app.workspace.setActiveLeaf(srcLeaf, { focus: true });
+        if (srcLeaf.view instanceof MainView) srcLeaf.view.contentEl.focus({ preventScroll: true });
       }
     } finally {
       this.noteSplitBusy = false;
@@ -1045,7 +1052,8 @@ export default class BeautyTasksPlugin extends Plugin {
     const view = sourceView ?? this.activeMain() ?? undefined;
     let initialPath: string | undefined;
     if (view?.contentEl) {
-      const rows = Array.from(view.contentEl.querySelectorAll<HTMLElement>(".bt-task[data-path]"));
+      const sel = ".bt-task[data-path], .bt-calview-chip[data-path], .bt-calview-block[data-path], .bt-calview-panel-card[data-path]";
+      const rows = Array.from(view.contentEl.querySelectorAll<HTMLElement>(sel));
       const paths = rows.map((r) => r.dataset.path).filter((p): p is string => !!p);
       initialPath = paths.find((p) => this.index.hasNoteBody(p)) ?? paths[0];
     }

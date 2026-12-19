@@ -4,6 +4,7 @@ import { PageCtx, PageRef, pageInfo, samePage, manageTitleKey } from "./pageCtx"
 import { dragTask, dragFromCol, startTaskDrag, endTaskDrag, applyDropPage } from "./taskDrag";
 import { sectionSig, SigLookup } from "./rowSignature";
 import { rowPlan, NO_PROJECT } from "./rowPlan";
+import { planNoteSplitKey } from "./noteSplit";
 import { takeFromBudget, repaintCount, rowsForScroll, columnFirstPaint, placeholderPx } from "./chunkPlan";
 import { Task, NavSection, Priority } from "./types";
 import { todayStr, combineDT, dateOf, groupLabel } from "./format";
@@ -2020,7 +2021,11 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
     const mod = Keymap.isModEvent(e);
     if (mod) { openTaskNote(plugin.app, task.path, mod); return; }
     if (plugin.noteSplitActive()) {
-      void plugin.openTaskInNoteSplit(task.path, { focus: false, sourceLeaf: ctx.leaf });
+      if (plugin.noteSplitCurrentPath() !== task.path) {
+        void plugin.openTaskInNoteSplit(task.path, { focus: false, sourceLeaf: ctx.leaf });
+      } else if (ctx.leaf.view instanceof MainView) {
+        ctx.leaf.view.contentEl.focus({ preventScroll: true });
+      }
       return;
     }
     plugin.openEditTask(task);
@@ -2904,30 +2909,49 @@ export class MainView extends ItemView {
 
   private onNoteSplitKey(e: KeyboardEvent): void {
     if (!this.plugin.noteSplitActive()) return;
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
-    if (e.key === "Enter") {
-      const cur = this.plugin.noteSplitCurrentPath();
-      const task = cur ? this.plugin.index.get(cur) : undefined;
-      if (!task) return;
-      e.preventDefault();
-      this.plugin.openEditTask(task);
+    if ((e.key === "Enter" || e.key === " ") && target?.closest("button, a, [role='button']")) return;
+
+    const sel = ".bt-task[data-path], .bt-calview-chip[data-path], .bt-calview-block[data-path], .bt-calview-panel-card[data-path]";
+    const rows = Array.from(this.contentEl.querySelectorAll<HTMLElement>(sel));
+    const paths: string[] = [];
+    const byPath = new Map<string, HTMLElement>();
+    for (const r of rows) {
+      const p = r.dataset.path;
+      if (!p || byPath.has(p)) continue;
+      byPath.set(p, r);
+      paths.push(p);
+    }
+
+    const plan = planNoteSplitKey(e.key, paths, this.plugin.noteSplitCurrentPath());
+    if (!plan) return;
+    e.preventDefault();
+
+    if (plan.action === "close") {
+      void this.plugin.toggleNoteSplit(this);
       return;
     }
-    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-    const rows = Array.from(this.contentEl.querySelectorAll<HTMLElement>(".bt-task[data-path]"));
-    if (!rows.length) return;
-    e.preventDefault();
-    const cur = this.plugin.noteSplitCurrentPath();
-    const idx = cur ? rows.findIndex((r) => r.dataset.path === cur) : -1;
-    const nextIdx = e.key === "ArrowDown"
-      ? (idx === -1 ? 0 : Math.min(rows.length - 1, idx + 1))
-      : (idx === -1 ? rows.length - 1 : Math.max(0, idx - 1));
-    const nextRow = rows[nextIdx];
-    const nextPath = nextRow?.dataset.path;
-    if (!nextPath) return;
-    nextRow.scrollIntoView({ block: "nearest" });
-    void this.plugin.openTaskInNoteSplit(nextPath, { focus: false, sourceLeaf: this.leaf });
+    if (plan.action === "focusNote") {
+      this.plugin.focusNoteSplit();
+      return;
+    }
+    if (plan.action === "edit") {
+      const task = this.plugin.index.get(plan.path);
+      if (task) this.plugin.openEditTask(task);
+      return;
+    }
+    if (plan.action === "toggleDone") {
+      const task = this.plugin.index.get(plan.path);
+      if (task) void this.plugin.toggleDone(task);
+      return;
+    }
+    const nextRow = byPath.get(plan.path);
+    nextRow?.scrollIntoView({ block: "nearest" });
+    if (plan.path !== this.plugin.noteSplitCurrentPath()) {
+      void this.plugin.openTaskInNoteSplit(plan.path, { focus: false, sourceLeaf: this.leaf });
+    }
   }
 
   draw(): void {

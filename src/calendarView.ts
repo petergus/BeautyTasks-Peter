@@ -1,11 +1,11 @@
-import { setIcon } from "obsidian";
+import { Keymap, setIcon } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { PageCtx } from "./pageCtx";
 import { dragTask, startTaskDrag, endTaskDrag, applyDropPage } from "./taskDrag";
 import { Task, CalEvent, agendaDate } from "./types";
 import { ViewOptions } from "./filterEngine";
 import { t, getLocale, projectDisplayName } from "./i18n";
-import { isInboxLink } from "./taskService";
+import { isInboxLink, openTaskNote } from "./taskService";
 import { combineDT, todayStr } from "./format";
 import { isDone, isOpen } from "./statuses";
 import { renderCheck, installCheckDelegation } from "./taskCheck";
@@ -703,9 +703,26 @@ function renderEventChip(parent: HTMLElement, de: DayEvent): void {
 function decorate(el: HTMLElement, plugin: BeautyTasksPlugin, task: Task): void {
   el.dataset.path = task.path;
   if (task.path === menuHoldPath()) el.addClass("bt-menu-hold");   // offenes Kontextmenü hält das Hover
+  if (plugin.noteSplitCurrentPath() === task.path) el.addClass("is-note-selected");
   if (isDone(task.status)) el.addClass("is-done");
   el.style.setProperty("--bt-cal-tint", prioTint(task));
-  el.onclick = (e) => { e.stopPropagation(); plugin.openEditTask(task); };
+  el.onclick = (e) => {
+    e.stopPropagation();
+    const mod = Keymap.isModEvent(e);
+    if (mod) { openTaskNote(plugin.app, task.path, mod); return; }
+    if (plugin.noteSplitActive()) {
+      if (plugin.noteSplitCurrentPath() !== task.path) {
+        void plugin.openTaskInNoteSplit(task.path, { focus: false });
+      }
+      return;
+    }
+    plugin.openEditTask(task);
+  };
+  el.ondblclick = (e) => {
+    if (!plugin.noteSplitActive() || Keymap.isModEvent(e)) return;
+    e.stopPropagation();
+    plugin.openEditTask(task);
+  };
 }
 
 const PRIO_TINT: Record<string, string> = {

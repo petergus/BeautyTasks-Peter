@@ -1173,6 +1173,12 @@ body {
 }
 .bt-task.is-note-selected::after { display: none; }
 .bt-task.is-note-selected.bt-last-sub { border-bottom-color: transparent; }
+.bt-calview-chip.is-note-selected,
+.bt-calview-block.is-note-selected,
+.bt-calview-panel-card.is-note-selected {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -1px;
+}
 
 /* Runde Checkbox */
 .bt-check {
