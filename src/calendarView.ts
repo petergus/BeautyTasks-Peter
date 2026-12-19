@@ -1,3 +1,4 @@
+import { calendarTasks, registerTaskSource } from "./viewSelection";
 import { Keymap, setIcon } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { PageCtx } from "./pageCtx";
@@ -229,7 +230,9 @@ export function renderCalendar(root: HTMLElement, ctx: PageCtx, source: () => Ta
    *  ohne dass die Kontext-Signatur die (ständig wechselnde) Terminmenge kennen müsste. */
   const paint = (list: Task[]): void => {
     const unsched = unscheduledOf(list);
-    fillGrid(bucketByDate(list), feedEvents());
+    const days = bucketByDate(list);
+    registerTaskSource(body, () => calendarTasks(days, gridDays, mode === "year" ? anchor.slice(0, 4) : null, fillPanel ? unsched : []));
+    fillGrid(days, feedEvents());
     fillPanel?.(unsched);
     setPanelCount(unsched.length);
   };

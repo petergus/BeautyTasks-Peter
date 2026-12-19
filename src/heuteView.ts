@@ -1,3 +1,4 @@
+import { expandedRows, registerTaskSource } from "./viewSelection";
 import { BulkActions, taskRows } from "./bulkActions";
 import { ItemView, WorkspaceLeaf, setIcon, MarkdownRenderer, Component, Keymap, Menu, TFile, ViewStateResult, HoverPopover } from "obsidian";
 import type BeautyTasksPlugin from "./main";
@@ -1170,6 +1171,7 @@ function renderKanbanBoard(root: HTMLElement, ctx: PageCtx, tasks: Task[], today
     // Karten stückweise, wie die Zeilen einer Sektion (s. section): Ein Board zeichnete bisher
     // ALLE Karten ALLER Spalten auf einen Schlag – auch die der Spalten, die waagerecht weit
     // rechts außerhalb des Bildes liegen. Die Spalten teilen sich dasselbe Seiten-Budget.
+    registerTaskSource(listEl, () => colTasks);
     let gezeigt = 0;
     let kartePx = 0;                       // an DIESER Spalte gemessene Kartenhöhe
     let colSentinel: HTMLElement | null = null;
@@ -1389,6 +1391,10 @@ function section(parent: HTMLElement, ctx: PageCtx, title: string, tasks: Task[]
   let first = true;
   let shown = 0;
   let rowsNow: Task[] = [];
+  if (!trash) registerTaskSource(list, () => expandedRows(rowsNow, task =>
+    subsExpanded(ctx, task.path, subs)
+      ? ctx.plugin.index.children(task.path).filter(kid => showChild(task, kid, o.showDone))
+      : []));
   let recycled = false;      // Zeilen ausgehängt, nur der Platzhalter steht (s. recycle)
   let pxProRow = 0;          // an DIESER Sektion gemessene Zeilenhöhe (0 = noch nie gemessen)
   const drawSlice = (von: number, bis: number): void => {
@@ -1771,6 +1777,10 @@ function attachDragGhost(e: DragEvent, row: HTMLElement): void {
 /** Durchsichtiger Rand der Zughülle – muss zum `padding` von `.bt-drag-ghost` passen. */
 const GHOST_PAD = 4;
 
+function showChild(parent: Task, kid: Task, showDone?: boolean): boolean {
+  return !isTrashed(kid.status) && (!isDone(kid.status) || !!showDone || isDone(parent.status));
+}
+
 function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, depth: number, trash = false,
   opts: { flat?: boolean; colId?: string; subs?: SubtaskDisplay; manual?: boolean; showDone?: boolean; impliedDate?: string; deadlineImplied?: boolean; hideProject?: string } = {}): void {
   const plugin = ctx.plugin;
@@ -1796,6 +1806,7 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
   const row = list.createDiv({ cls: plan.classes.join(" ") });
   if (depth) row.style.setProperty("--bt-depth", String(depth));
   row.dataset.path = task.path;
+  if (ctx.leaf.view instanceof MainView && ctx.leaf.view.bulk.includes(task.path)) row.addClass("bt-picked");
   const splitActive = plugin.noteSplitActive();
   const splitPath = splitActive ? plugin.noteSplitCurrentPath() : null;
   if (task.path === menuHoldPath()) row.addClass("bt-menu-hold");   // offenes Kontextmenü hält das Hover
@@ -2059,11 +2070,10 @@ function renderTask(list: HTMLElement, ctx: PageCtx, task: Task, today: string, 
   // „Eingerückt" Default auf · „Kompakt" Default zu; ein Klick überschreibt pro Aufgabe.
   const showKids = !trash && !opts.flat && subsExpanded(ctx, task.path, subs);
   if (showKids) for (const kid of sortSubtasks(plugin.index.children(task.path))) {
-    if (isTrashed(kid.status)) continue;
     // Erledigte Unteraufgaben an denselben Schalter koppeln wie die Erledigt-Sektion: „Erledigte
     // anzeigen" aus -> auch hier verschachtelt weg. Ausnahme: ist der Parent SELBST erledigt (Erledigt-
     // Ansicht/-Sektion), bleiben sie sichtbar – sonst verschwänden dort die einzigen Zeilen fälschlich.
-    if (isDone(kid.status) && !opts.showDone && !isDone(task.status)) continue;
+    if (!showChild(task, kid, opts.showDone)) continue;
     // Griff auch an verschachtelten Zeilen: ihre Geschwister stehen direkt darunter, also lassen
     // sie sich untereinander genauso einsortieren wie Hauptaufgaben.
     // Unteraufgaben zeigen IMMER ihr eigenes Datum distanz-gefärbt (nie ausgeblendet): die Sektions-/
