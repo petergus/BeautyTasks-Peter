@@ -14,6 +14,7 @@ import {
 } from "./heuteView";
 import { PageRef, pageInfo, samePage } from "./pageCtx";
 import { activePlanTabs, pageNoteFile, openDailyNote, forceListLeft, NOTE_ICON, DAILY_ICON } from "./planTabs";
+import { NoteSplitController } from "./noteSplit";
 import { TaskModal } from "./taskModal";
 import { QuickAddModal } from "./quickAddModal";
 import { createTaskNote, reassignTaskProject, transitionStamps, createProjectNote, setProjectType, setProjectArchived, setNavHidden, setProjectColor, setProjectDescription, renameProjectNote, deleteProjectNote, normalizeLabel, listManaged, allProjItems, listProjectsAndAreas, ensureCanonicalFm, setProjectNaming, projectItem, projectForFilePath, rememberCreatedProject, projectLinkTarget, isUnderFolder, isInboxLink, INBOX_KEY, inboxNotePath, isInboxName, ProjItem, baseName, DuplicateOpts, ChildSource } from "./taskService";
@@ -102,10 +103,7 @@ export default class BeautyTasksPlugin extends Plugin {
    *  Zurückgeben, sobald ein Tab nicht mehr dazugehört (s. setLeafIcon/clearStalePlanTabs).
    *  Eine WeakMap, damit ein geschlossener Tab hier nichts festhält. */
   private planTabIcons = new WeakMap<WorkspaceLeaf, string>();
-  private noteSplitLeaf: WorkspaceLeaf | null = null;
-  private noteSplitPath: string | null = null;
-  private noteSplitAlive = false;
-  private noteSplitBusy = false;
+  private noteSplit!: NoteSplitController;
   private reminderScan = 0;                              // Obergrenze des zuletzt geprüften Zeitfensters (Epoch-ms)
 
   async onload(): Promise<void> {
@@ -126,6 +124,20 @@ export default class BeautyTasksPlugin extends Plugin {
     this.addChild(this.index);
     this.templates = new TaskIndex(this.app, () => this.settings, TEMPLATE_SCOPE);
     this.addChild(this.templates);
+    this.noteSplit = new NoteSplitController({
+      app: this.app,
+      isMobile: () => Platform.isMobile,
+      mainViews: () => this.mainViews(),
+      activeMain: () => this.activeMain(),
+      hasTask: (path) => !!this.index.get(path),
+      hasNoteBody: (path) => this.index.hasNoteBody(path),
+      openTaskPaths: () => this.index.open().map((tk) => tk.path),
+      focusSourceLeaf: (leaf) => {
+        this.app.workspace.setActiveLeaf(leaf, { focus: true });
+        if (leaf.view instanceof MainView) leaf.view.contentEl.focus({ preventScroll: true });
+      },
+      renderAll: () => this.renderAll(),
+    });
     // Referenz-Integrität bei JEDEM Umbenennen (nativ ODER über das Plugin) selbst sicherstellen –
     // unabhängig von Obsidians „interne Links aktualisieren"-Einstellung (die Klartext-Kriterien in
     // Filtern ohnehin nie anfasst). Deckt Projekt/Bereich/Filter/Aufgabe ab.
@@ -197,7 +209,7 @@ export default class BeautyTasksPlugin extends Plugin {
     // im neuen Bereich geht verloren. Badges/Inhalte bleiben via index.subscribe aktuell.
     this.registerEvent(this.app.workspace.on("layout-change", () => {
       this.endStalePlanArrangements();   // rechte Hälfte zugeklickt? Dann ist die Anordnung vorbei
-      this.syncNoteSplitOnLayoutChange();
+      this.noteSplit.onLayoutChange();
       this.renderAll();
       this.gcalFeed?.refreshIfStale();   // Ansicht wieder sichtbar -> Termine auffrischen (falls alt)
     }));
@@ -212,7 +224,7 @@ export default class BeautyTasksPlugin extends Plugin {
       // Bedienung, nicht das Ziel.
       const ws = this.app.workspace;
       if (leaf && leaf.getRoot() !== ws.leftSplit && leaf.getRoot() !== ws.rightSplit) this.lastLeaf = leaf;
-      if (this.noteSplitLeaf && leaf === this.noteSplitLeaf) this.syncNoteSplitFromLeaf();
+      this.noteSplit.onActiveLeafChange(leaf);
       if (!(leaf?.view instanceof MainView)) return;
       leaf.view.drawIfDirty();   // war der Tab verdeckt, ist seine Zeichnung nachzuholen
       if (this.lastMain === leaf.view) return;
@@ -220,7 +232,7 @@ export default class BeautyTasksPlugin extends Plugin {
       this.renderNav();   // Markierung folgt dem Tab im Vordergrund
     }));
     this.registerEvent(this.app.workspace.on("file-open", () => {
-      if (this.noteSplitAlive) this.syncNoteSplitFromLeaf();
+      this.noteSplit.onFileOpen();
     }));
 
 
@@ -332,20 +344,14 @@ export default class BeautyTasksPlugin extends Plugin {
     // Neue Notizen werden relevant, sobald ihr Typ im Metadaten-Cache bekannt ist.
     this.registerEvent(vault.on("delete", (f) => {
       noteScanGone(f.path);
-      if (this.noteSplitPath === f.path) {
-        this.noteSplitPath = null;
-        this.syncNoteSplitHighlight();
-      }
+      this.noteSplit.onFileDeleted(f.path);
     }));
     // Umbenennen: unter dem alten Pfad ist sie weg, unter dem neuen (mit neuem Namen!) da.
     this.registerEvent(vault.on("rename", (f, old) => {
       if (!(f instanceof TFile)) return;
       noteScanGone(old);
       noteScanChanged(this.app, f);
-      if (this.noteSplitPath === old) {
-        this.noteSplitPath = f.path;
-        this.syncNoteSplitHighlight();
-      }
+      this.noteSplit.onFileRenamed(old, f.path);
     }));
   }
 
@@ -946,130 +952,15 @@ export default class BeautyTasksPlugin extends Plugin {
   }
 
   // ── Companion Note Split (Notebook Navigator style) ──
-  private isLeafAlive(leaf: WorkspaceLeaf | null): leaf is WorkspaceLeaf {
-    if (!leaf) return false;
-    let found = false;
-    this.app.workspace.iterateAllLeaves((l) => { if (l === leaf) found = true; });
-    return found;
-  }
-
-  private refreshNoteSplitAlive(): boolean {
-    const alive = this.isLeafAlive(this.noteSplitLeaf);
-    this.noteSplitAlive = alive;
-    if (!alive) {
-      this.noteSplitLeaf = null;
-      this.noteSplitPath = null;
-    }
-    return alive;
-  }
-
-  noteSplitActive(): boolean {
-    return this.noteSplitAlive;
-  }
-
-  noteSplitCurrentPath(): string | null {
-    return this.noteSplitAlive ? this.noteSplitPath : null;
-  }
-
-  private syncNoteSplitFromLeaf(): void {
-    if (this.noteSplitBusy || !this.noteSplitLeaf) return;
-    const p = this.pathOf(this.noteSplitLeaf);
-    const next = p && this.index.get(p) ? p : null;
-    if (next === this.noteSplitPath) return;
-    this.noteSplitPath = next;
-    this.syncNoteSplitHighlight();
-  }
-
-  private syncNoteSplitOnLayoutChange(): void {
-    if (this.noteSplitBusy || !this.noteSplitLeaf) return;
-    if (!this.refreshNoteSplitAlive()) return;
-    this.syncNoteSplitFromLeaf();
-  }
-
-  syncNoteSplitHighlight(): void {
-    const active = this.noteSplitActive();
-    const cur = active ? this.noteSplitPath : null;
-    const sel = ".bt-task[data-path], .bt-calview-chip[data-path], .bt-calview-block[data-path], .bt-calview-panel-card[data-path]";
-    for (const view of this.mainViews()) {
-      const root = view.contentEl;
-      if (!root) continue;
-      root.querySelectorAll<HTMLElement>(sel).forEach((el) => {
-        el.toggleClass("is-note-selected", !!cur && el.dataset.path === cur);
-      });
-      root.querySelectorAll<HTMLElement>(".bt-note-split-btn").forEach((btn) => {
-        btn.toggleClass("is-active", active);
-        btn.setAttr("aria-pressed", String(active));
-        tip(btn, active ? t("note_split_close") : t("note_split_open"));
-      });
-    }
-  }
-
-  focusNoteSplit(): void {
-    if (!this.refreshNoteSplitAlive() || !this.noteSplitLeaf) return;
-    this.app.workspace.setActiveLeaf(this.noteSplitLeaf, { focus: true });
-  }
-
+  noteSplitActive(): boolean { return this.noteSplit.isActive(); }
+  noteSplitCurrentPath(): string | null { return this.noteSplit.currentPath(); }
+  syncNoteSplitHighlight(): void { this.noteSplit.syncHighlight(); }
+  focusNoteSplit(): void { this.noteSplit.focus(); }
   async openTaskInNoteSplit(path: string, opts: { focus?: boolean; sourceLeaf?: WorkspaceLeaf } = {}): Promise<void> {
-    const file = this.app.vault.getAbstractFileByPath(path);
-    if (!(file instanceof TFile)) return;
-    const srcLeaf = opts.sourceLeaf ?? this.activeMain()?.leaf ?? null;
-    const wasActive = this.refreshNoteSplitAlive();
-
-    this.noteSplitBusy = true;
-    try {
-      const canReuse = wasActive && this.noteSplitLeaf
-        && !this.noteSplitLeaf.getViewState().pinned
-        && (Platform.isMobile || !srcLeaf || this.noteSplitLeaf.parent !== srcLeaf.parent);
-      if (!canReuse) {
-        if (srcLeaf) this.app.workspace.setActiveLeaf(srcLeaf, { focus: false });
-        this.noteSplitLeaf = this.app.workspace.getLeaf(Platform.isMobile ? "tab" : "split");
-      }
-      await this.noteSplitLeaf!.openFile(file, { active: opts.focus === true });
-      this.noteSplitAlive = true;
-      this.noteSplitPath = file.path;
-      if (!opts.focus && !Platform.isMobile && srcLeaf) {
-        await this.app.workspace.revealLeaf(this.noteSplitLeaf!);
-        this.app.workspace.setActiveLeaf(srcLeaf, { focus: true });
-        if (srcLeaf.view instanceof MainView) srcLeaf.view.contentEl.focus({ preventScroll: true });
-      }
-    } finally {
-      this.noteSplitBusy = false;
-    }
-
-    if (!wasActive) this.renderAll();
-    else this.syncNoteSplitHighlight();
+    await this.noteSplit.open(path, opts);
   }
-
   async toggleNoteSplit(sourceView?: MainView): Promise<void> {
-    if (this.refreshNoteSplitAlive()) {
-      const leaf = this.noteSplitLeaf;
-      this.noteSplitBusy = true;
-      try {
-        this.noteSplitLeaf = null;
-        this.noteSplitPath = null;
-        this.noteSplitAlive = false;
-        if (leaf && !leaf.getViewState().pinned) leaf.detach();
-      } finally {
-        this.noteSplitBusy = false;
-      }
-      this.renderAll();
-      return;
-    }
-
-    const view = sourceView ?? this.activeMain() ?? undefined;
-    let initialPath: string | undefined;
-    if (view?.contentEl) {
-      const sel = ".bt-task[data-path], .bt-calview-chip[data-path], .bt-calview-block[data-path], .bt-calview-panel-card[data-path]";
-      const rows = Array.from(view.contentEl.querySelectorAll<HTMLElement>(sel));
-      const paths = rows.map((r) => r.dataset.path).filter((p): p is string => !!p);
-      initialPath = paths.find((p) => this.index.hasNoteBody(p)) ?? paths[0];
-    }
-    initialPath ??= this.index.open().find((tk) => this.index.hasNoteBody(tk.path))?.path ?? this.index.open()[0]?.path;
-    if (!initialPath) {
-      new Notice(t("msg_note_split_empty"));
-      return;
-    }
-    await this.openTaskInNoteSplit(initialPath, { focus: false, sourceLeaf: view?.leaf });
+    await this.noteSplit.toggle(sourceView);
   }
 
   /** Alle Leaves einer Tab-Gruppe (Reihenfolge = Anzeige). */

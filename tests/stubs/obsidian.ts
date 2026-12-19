@@ -27,3 +27,4 @@ export class Modal {}
 export class Setting {}
 export class Notice {}
 export function setIcon(): void { /* no-op im Test */ }
+export function setTooltip(): void { /* no-op im Test */ }
