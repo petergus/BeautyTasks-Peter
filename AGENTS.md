@@ -23,9 +23,9 @@ Working fork of BeautyTasks (`petergus/BeautyTasks-Peter`, branch `phase1/folder
 5. **Active-note / active-folder project context**
    - Invoking **Quick add** or **New task** while focused on a Markdown note resolves the active note's project (project note itself, task note's project, or unique non-archived ancestor-folder project note) instead of defaulting to Inbox.
 6. **Companion Note Split (`NoteSplitController`)**
-   - Split pane to preview/edit the selected task's Markdown note alongside List, Board, and Calendar views.
+   - Opens the selected task's Markdown note in Obsidian's **right sidebar** (`getRightLeaf(false)`) alongside List, Board, and Calendar views (never splitting the main workspace); releases ownership automatically if the user navigates that tab to a non-task note.
    - Single-click previews without stealing list focus; double-click opens `TaskModal` without bouncing; keyboard triage supports `ArrowUp`/`ArrowDown`/`j`/`k`, `Space` (toggle done), `Enter` (`TaskModal`), `ArrowRight`/`e` (focus note editor), `Escape` (close).
-   - `TaskModal` exposes a direct Note Split entry even for tasks with no note body yet.
+   - `TaskModal` exposes a directly visible **Open in note split** chip button for every existing task, including empty notes.
 7. **Dry-run "Audit / sync task locations" command (`audit-task-locations`)**
    - Scans non-template tasks against `taskStorageMode` using frontmatter `project:` as authoritative; opens a dry-run preview modal listing proposed moves, collision renames, and unresolved/blocked links before moving anything.
 8. **Performance & i18n**

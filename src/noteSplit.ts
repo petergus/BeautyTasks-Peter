@@ -92,6 +92,15 @@ export class NoteSplitController {
   private syncFromLeaf(): void {
     if (this.busy || !this.leaf) return;
     const p = this.leafPath(this.leaf);
+    if (p && !this.host.hasTask(p)) {
+      // User navigated this tab to a regular (non-task) note — release ownership so we
+      // never overwrite their note on a subsequent task click.
+      this.leaf = null;
+      this.path = null;
+      this.alive = false;
+      this.host.renderAll();
+      return;
+    }
     const next = p && this.host.hasTask(p) ? p : null;
     if (next === this.path) return;
     this.path = next;
@@ -145,6 +154,7 @@ export class NoteSplitController {
 
   focus(): void {
     if (!this.refreshAlive() || !this.leaf) return;
+    void this.host.app.workspace.revealLeaf(this.leaf);
     this.host.app.workspace.setActiveLeaf(this.leaf, { focus: true });
   }
 
@@ -159,20 +169,24 @@ export class NoteSplitController {
     try {
       const canReuse = wasActive && this.leaf
         && !this.leaf.getViewState().pinned
-        && (mobile || !srcLeaf || this.leaf.parent !== srcLeaf.parent);
+        && (mobile || this.leaf.getRoot() === this.host.app.workspace.rightSplit);
       let targetLeaf: WorkspaceLeaf;
       if (canReuse && this.leaf) {
         targetLeaf = this.leaf;
+      } else if (mobile) {
+        targetLeaf = this.host.app.workspace.getLeaf("tab");
+        this.leaf = targetLeaf;
       } else {
-        if (srcLeaf) this.host.app.workspace.setActiveLeaf(srcLeaf, { focus: false });
-        targetLeaf = this.host.app.workspace.getLeaf(mobile ? "tab" : "split");
+        targetLeaf = this.host.app.workspace.getRightLeaf(false) ?? this.host.app.workspace.getLeaf("split");
         this.leaf = targetLeaf;
       }
       await targetLeaf.openFile(file, { active: opts.focus === true });
       this.alive = true;
       this.path = file.path;
-      if (!opts.focus && !mobile && srcLeaf) {
-        await this.host.app.workspace.revealLeaf(targetLeaf);
+      await this.host.app.workspace.revealLeaf(targetLeaf);
+      if (opts.focus) {
+        this.host.app.workspace.setActiveLeaf(targetLeaf, { focus: true });
+      } else if (!mobile && srcLeaf) {
         this.host.focusSourceLeaf(srcLeaf);
       }
     } finally {

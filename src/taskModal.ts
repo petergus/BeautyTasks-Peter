@@ -495,6 +495,7 @@ export class TaskModal extends Modal {
       else if (c.kind === "details") this.renderDetailsChip(bar);
       else renderValueChip(bar, host, c, set);
     }
+    if (this.existing) this.renderNoteSplitChip(bar);
     // „+"-Chip ganz rechts: „Weitere Aktionen" (ausgeblendete Chips) + (Edit) Aufgabenaktionen +
     // „Aufgabenaktionen bearbeiten". Immer sichtbar; has-set = Badge, wenn Ausgeblendete Werte tragen.
     const acts = bar.createEl("button", { cls: "bt-chip bt-chip-actions" + (plusHasSetHidden(host) ? " has-set" : "") });
@@ -550,6 +551,15 @@ export class TaskModal extends Modal {
     // Modals – eine Zahl, die zwei Zeilen tiefer nochmal steht, verdient dort keinen Platz.
     chip.onclick = (e) => { e.stopPropagation(); this.toggleDetails(); };
     this.detailsChip = chip;
+  }
+
+  /** Direkter Button zum Öffnen der Aufgabennotiz im rechten Seitenleisten-Split (auch ohne Body). */
+  private renderNoteSplitChip(bar: HTMLElement): void {
+    const chip = bar.createEl("button", { cls: "bt-chip bt-chip-note-split" });
+    if (chipsCompact(this.plugin.settings)) tip(chip, t("menu_open_note_split"));
+    setIcon(chip.createSpan({ cls: "bt-chip-ic" }), "panel-right");
+    chip.createSpan({ cls: "bt-chip-lbl", text: t("menu_open_note_split") });
+    chip.onclick = (e) => { e.stopPropagation(); this.openInNoteSplit(); };
   }
 
   /** „+"-Popover: „Weitere Aktionen" (ausgeblendete Chips, mit Umrandung + Wert-Vorschau),

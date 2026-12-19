@@ -33,11 +33,13 @@ describe("planNoteSplitKey", () => {
 });
 
 interface FakeLeaf {
+  root: object;
   parent: object;
   pinned: boolean;
   file: string | null;
   detached: boolean;
   opened: string[];
+  getRoot: () => object;
   getViewState: () => { pinned: boolean; state: { file: string | null } };
   openFile: (file: TFile) => Promise<void>;
   detach: () => void;
@@ -50,20 +52,25 @@ function makeHarness(taskPaths: string[], bodyPaths: string[] = []) {
     (f as unknown as { path: string }).path = p;
     files.set(p, f);
   }
+  const mainRoot = {};
+  const rightSplit = {};
   const srcGroup = {};
-  const srcLeaf = { parent: srcGroup } as unknown as WorkspaceLeaf;
+  const srcLeaf = { parent: srcGroup, getRoot: () => mainRoot } as unknown as WorkspaceLeaf;
   const leaves: FakeLeaf[] = [];
   let activeLeaf: unknown = srcLeaf;
   let renderCount = 0;
   let focusSourceCount = 0;
+  let rightLeafCalls = 0;
 
-  const makeLeaf = (): FakeLeaf => {
+  const makeLeaf = (root: object): FakeLeaf => {
     const leaf: FakeLeaf = {
+      root,
       parent: {},
       pinned: false,
       file: null,
       detached: false,
       opened: [],
+      getRoot: () => leaf.root,
       getViewState: () => ({ pinned: leaf.pinned, state: { file: leaf.file } }),
       openFile: (f: TFile) => {
         leaf.file = f.path;
@@ -85,11 +92,16 @@ function makeHarness(taskPaths: string[], bodyPaths: string[] = []) {
       getAbstractFileByPath: (p: string) => files.get(p) ?? null,
     },
     workspace: {
+      rightSplit,
       iterateAllLeaves: (cb: (l: WorkspaceLeaf) => void) => {
         for (const l of leaves) cb(l as unknown as WorkspaceLeaf);
       },
       setActiveLeaf: (l: WorkspaceLeaf) => { activeLeaf = l; },
-      getLeaf: () => makeLeaf() as unknown as WorkspaceLeaf,
+      getRightLeaf: () => {
+        rightLeafCalls++;
+        return makeLeaf(rightSplit) as unknown as WorkspaceLeaf;
+      },
+      getLeaf: () => makeLeaf(mainRoot) as unknown as WorkspaceLeaf,
       revealLeaf: () => Promise.resolve(),
     },
   } as unknown as App;
@@ -109,15 +121,18 @@ function makeHarness(taskPaths: string[], bodyPaths: string[] = []) {
   return {
     controller,
     leaves,
+    mainRoot,
+    rightSplit,
     getActiveLeaf: () => activeLeaf,
     getRenderCount: () => renderCount,
     getFocusSourceCount: () => focusSourceCount,
+    getRightLeafCalls: () => rightLeafCalls,
     srcLeaf,
   };
 }
 
 describe("NoteSplitController", () => {
-  it("opens, reuses an unpinned split leaf, and opens a fresh leaf if pinned", async () => {
+  it("opens in the right sidebar, reuses an unpinned sidebar leaf, and opens a fresh leaf if pinned or moved out", async () => {
     const h = makeHarness(["a.md", "b.md", "c.md"]);
     expect(h.controller.isActive()).toBe(false);
     expect(h.controller.currentPath()).toBeNull();
@@ -126,6 +141,7 @@ describe("NoteSplitController", () => {
     expect(h.controller.isActive()).toBe(true);
     expect(h.controller.currentPath()).toBe("a.md");
     expect(h.leaves).toHaveLength(1);
+    expect(h.getRightLeafCalls()).toBe(1);
     expect(h.getRenderCount()).toBe(1);
     expect(h.getFocusSourceCount()).toBe(1);
 
@@ -138,6 +154,24 @@ describe("NoteSplitController", () => {
     await h.controller.open("c.md");
     expect(h.leaves).toHaveLength(2);
     expect(h.controller.currentPath()).toBe("c.md");
+
+    // Moving leaf out of the right sidebar into the main workspace stops reusing it
+    h.leaves[1].root = h.mainRoot;
+    await h.controller.open("a.md");
+    expect(h.leaves).toHaveLength(3);
+    expect(h.getRightLeafCalls()).toBe(3);
+  });
+
+  it("releases tracking when user navigates the sidebar leaf to a non-task note", async () => {
+    const h = makeHarness(["a.md"]);
+    await h.controller.open("a.md");
+    expect(h.controller.isActive()).toBe(true);
+
+    h.leaves[0].file = "other-project/notes.md";
+    h.controller.onFileOpen();
+    expect(h.controller.isActive()).toBe(false);
+    expect(h.controller.currentPath()).toBeNull();
+    expect(h.leaves).toHaveLength(1); // does not close user's note
   });
 
   it("tracks rename, delete, external close, and toggle lifecycle", async () => {

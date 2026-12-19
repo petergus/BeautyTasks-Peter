@@ -2234,18 +2234,29 @@ export default class BeautyTasksPlugin extends Plugin {
    * Filter) belegen nichts vor -> Eingang, wie bisher.
    */
   addContext(): { project?: string; label?: string; today: boolean; due: string | null } {
-    // When focused outside BeautyTasks (e.g. editing a project note, a task note, or a note
-    // inside a project folder), infer the owning project from the active Markdown file first.
-    const inBeautyTasks = this.app.workspace.getActiveViewOfType(MainView) !== null
-      || this.app.workspace.getActiveViewOfType(NavView) !== null;
-    if (!inBeautyTasks) {
-      const activeFile = this.app.workspace.getActiveFile();
-      if (activeFile) {
-        const task = this.index?.get(activeFile.path);
+    // When focused on a Markdown note — OR when clicking "Add task" in the BeautyTasks sidebar
+    // while the last main-area tab was a Markdown note — infer the owning project from that file.
+    if (this.app.workspace.getActiveViewOfType(MainView) === null) {
+      const ws = this.app.workspace;
+      const inNav = ws.getActiveViewOfType(NavView) !== null;
+      let notePath: string | null = null;
+      if (inNav) {
+        let lastAlive = false;
+        if (this.lastLeaf) ws.iterateAllLeaves((l) => { if (l === this.lastLeaf) lastAlive = true; });
+        if (lastAlive && this.lastLeaf) {
+          if (!(this.lastLeaf.view instanceof MainView)) notePath = this.pathOf(this.lastLeaf) || null;
+        } else {
+          notePath = ws.getActiveFile()?.path ?? null;
+        }
+      } else {
+        notePath = ws.getActiveFile()?.path ?? null;
+      }
+      if (notePath) {
+        const task = this.index?.get(notePath);
         if (task?.project && !isInboxLink(task.project) && !this.index.isProjectArchived(task.project)) {
           return { project: task.project, today: false, due: null };
         }
-        const folderProject = projectForFilePath(this.app, activeFile.path);
+        const folderProject = projectForFilePath(this.app, notePath);
         if (folderProject) return { project: folderProject, today: false, due: null };
       }
     }
