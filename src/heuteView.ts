@@ -1,3 +1,4 @@
+import { BulkActions, taskRows } from "./bulkActions";
 import { ItemView, WorkspaceLeaf, setIcon, MarkdownRenderer, Component, Keymap, Menu, TFile, ViewStateResult, HoverPopover } from "obsidian";
 import type BeautyTasksPlugin from "./main";
 import { PageCtx, PageRef, pageInfo, samePage, manageTitleKey } from "./pageCtx";
@@ -147,6 +148,14 @@ function pageTop(c: HTMLElement, layout: PageLayout): HTMLElement {
 }
 
 function noteSplitButton(actions: HTMLElement, ctx: PageCtx): void {
+  const view = ctx.leaf.view;
+  if (view instanceof MainView && view.page.kind !== "manage") {
+    const select = actions.createEl("button", { cls: "bt-manage-btn bt-select-btn" });
+    tip(select, t("bulk_select"));
+    select.setAttr("aria-pressed", String(view.bulk.active));
+    setIcon(select.createSpan(), "list-checks");
+    select.onclick = () => view.bulk.start();
+  }
   const active = ctx.plugin.noteSplitActive();
   const btn = actions.createEl("button", { cls: "bt-manage-btn bt-note-split-btn" + (active ? " is-active" : "") });
   tip(btn, active ? t("note_split_close") : t("note_split_open"));
@@ -2591,6 +2600,7 @@ function readPlanMates(v: unknown): Partial<Record<"note" | "daily", string>> | 
  * Scrollpositionen, Klappzustände und sein Layout (s. setLayout).
  */
 export class MainView extends ItemView {
+  readonly bulk: BulkActions;
   hoverPopover: HoverPopover | null = null;
   private unsub: (() => void) | null = null;
   private unsubTpl: (() => void) | null = null;
@@ -2641,6 +2651,7 @@ export class MainView extends ItemView {
 
   constructor(leaf: WorkspaceLeaf, private plugin: BeautyTasksPlugin) {
     super(leaf);
+    this.bulk = new BulkActions(this.contentEl, plugin);
     this.page = plugin.newTabStartPage();
   }
   getViewType(): string { return VIEW_MAIN; }
@@ -2721,6 +2732,7 @@ export class MainView extends ItemView {
       // Transienten Zustand der ALTEN Seite wegwerfen: Scrollposition und aufgeklappte Badges
       // gehören zu ihr, nicht zum Tab – sonst erbte die neue Seite eine fremde Position.
       dropViewKeys(this.id);
+      this.bulk.close();
       this.local = {};              // neue Seite startet bei IHREN Standards
       this.planForced = false;      // die erzwungene Wahl galt der ALTEN Seite
       this.tab.doneTab = "done";
@@ -2877,6 +2889,22 @@ export class MainView extends ItemView {
 
   async onOpen(): Promise<void> {
     // Checkbox-Aktionen EINMAL delegiert (nicht je Zeichnung je Checkbox – s. taskCheck.ts).
+    this.registerDomEvent(this.contentEl, "click", e => this.bulk.click(e), true);
+    const guardRow = (e: Event) => {
+      if (this.bulk.active && (e.target as HTMLElement).closest(taskRows)) {
+        e.stopImmediatePropagation();
+        if (e.type === "contextmenu" || e.type === "dragstart") e.preventDefault();
+      }
+    };
+    for (const type of ["dblclick", "contextmenu", "touchstart", "dragstart"] as const) {
+      this.registerDomEvent(this.contentEl, type, guardRow, true);
+    }
+    this.registerDomEvent(this.containerEl, "keydown", e => {
+      if (this.bulk.active && e.key === "Escape") {
+        e.stopPropagation();
+        this.bulk.escape();
+      }
+    }, true);
     installCheckDelegation(this.contentEl, this.plugin);
     // Zeilen-Kontextmenü (Rechtsklick/Long-Press) genauso: EIN Satz Listener für alle Zeilen.
     // Der Kontext wird als Funktion gereicht, nicht als Wert: die Delegation lebt so lange wie
@@ -2896,6 +2924,7 @@ export class MainView extends ItemView {
     this.draw();
   }
   async onClose(): Promise<void> {
+    this.bulk.close();
     this.unsub?.(); this.unsub = null;
     this.unsubTpl?.(); this.unsubTpl = null;
     dropViewKeys(this.id);   // sonst wüchsen die Modul-Maps mit jedem geschlossenen Tab weiter
@@ -2908,13 +2937,13 @@ export class MainView extends ItemView {
   onResize(): void { this.drawIfDirty(); }
 
   private onNoteSplitKey(e: KeyboardEvent): void {
-    if (!this.plugin.noteSplitActive()) return;
+    if (this.bulk.active || !this.plugin.noteSplitActive()) return;
     if (e.metaKey || e.ctrlKey || e.altKey) return;
     const target = e.target as HTMLElement | null;
     if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
     if ((e.key === "Enter" || e.key === " ") && target?.closest("button, a, [role='button']")) return;
 
-    const sel = ".bt-task[data-path], .bt-calview-chip[data-path], .bt-calview-block[data-path], .bt-calview-panel-card[data-path]";
+    const sel = taskRows;
     const rows = Array.from(this.contentEl.querySelectorAll<HTMLElement>(sel));
     const paths: string[] = [];
     const byPath = new Map<string, HTMLElement>();
@@ -2955,6 +2984,11 @@ export class MainView extends ItemView {
   }
 
   draw(): void {
+    this.renderContent();
+    this.bulk.highlight();
+  }
+
+  private renderContent(): void {
     if (!this.contentEl) return;
     // Titel und Icon IMMER nachziehen – auch verdeckt und auch auf dem Schnellpfad unten. Sie
     // hängen am REITER, nicht am Inhalt: Ein Tab im Hintergrund ist zwar unsichtbar, seine

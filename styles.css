@@ -3020,3 +3020,24 @@ body.bt-task-modal-open .popover.hover-popover { z-index: calc(var(--layer-modal
 /* Gesperrter Haupt-Knopf: Obsidian gibt `.mod-cta` seine Akzentfarbe ohne Rücksicht auf
    `disabled` – ohne diese Zeile sähe der gesperrte Knopf aus wie ein bereiter. */
 .bt-tpl-modal button:disabled { opacity: 0.45; cursor: not-allowed; }
+
+.bt-bulk-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: var(--background-secondary);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.bt-bulk-bar > span { margin-inline-end: auto; font-weight: var(--font-semibold); }
+.bt-view .bt-select-btn[aria-pressed="true"] { color: var(--text-accent); }
+.bt-view.bt-selecting :is(.bt-task, .bt-calview-chip, .bt-calview-block, .bt-calview-panel-card) {
+  cursor: pointer;
+  user-select: none;
+}
+.bt-view.bt-selecting .bt-picked {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: -2px;
+  background-color: var(--background-modifier-active-hover);
+}
