@@ -10,6 +10,7 @@ import { clearScanCaches } from "./scanCache";
 import { orderChain, severReferences, agendaDate, isOverdueTask, isTodayTask, isUpcomingTask } from "./filterEngine";   // umgekehrt nur `import type` – kein Laufzeit-Zyklus
 
 const PRIO = new Set<string>(["highest", "high", "medium", "normal", "low", "lowest"]);
+const BODY_READ_CONCURRENCY = 32;
 const asDate = (v: unknown): string | null =>
   typeof v === "string" && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null;
 const asTime = (v: unknown): string | null => {
@@ -49,6 +50,8 @@ export class TaskIndex extends Component {
   private commentCounts = new Map<string, number>(); // path -> Anzahl [!log]-Einträge (Kommentare/Anhänge)
   private noteBodies = new Set<string>();
   private noteSnippets = new Map<string, string>();
+  private bodyMetaStamp = new Map<string, string>(); // path -> "mtime:size:titleInFm:title"
+  private buildGen = 0;
   private subs = new Set<() => void>();
   private timer: number | null = null;
   private archivedDirty = true;                 // neu berechnen, sobald sich etwas geändert hat
@@ -177,11 +180,9 @@ export class TaskIndex extends Component {
 
   /** NACH onLayoutReady aufrufen – dann sind Wikilinks auflösbar. */
   build(): void {
+    const gen = ++this.buildGen;
     this.byPath.clear();
     this.byId.clear();
-    this.commentCounts.clear();
-    this.noteBodies.clear();
-    this.noteSnippets.clear();
     this.invalidate();
     // Ein ordner-gebundener Index (Vorlagen) filtert VORHER: Sein Ordner hält eine Handvoll
     // Notizen, der Vault Zehntausende. Ohne den Filter liefe für jede fremde Datei ein `upsert`,
@@ -195,15 +196,35 @@ export class TaskIndex extends Component {
     const alle = this.app.vault.getMarkdownFiles();
     const files = this.scope.restrictTo ? alle.filter((f) => this.inScope(f.path)) : alle;
     for (const f of files) this.upsert(f, false, true);   // Frontmatter sofort, Body separat (s. u.)
-    // Body-Metadaten (Beschreibung + Kommentarzahl) asynchron nachladen – und GENAU EINMAL melden.
-    // Würde jede Datei einzeln melden (readBodyMeta ruft sonst notify), lösen die Promises über
-    // mehrere hundert Millisekunden verteilt auf; der 50-ms-Debounce fasst sie nicht zusammen und
-    // die Views zeichnen beim Start mehrfach komplett neu (sichtbar als mehrfaches Ruckeln).
-    // NUR Aufgaben lesen (byPath), nicht jede Notiz des Vaults – der Body-Read ist Datei-I/O.
-    const tasks = files.filter((f) => this.byPath.has(f.path));
-    void Promise.all(tasks.map((f) => this.readBodyMeta(f, false))).then((changed) => {
-      if (changed.some(Boolean)) this.notify();
+
+    // Drop cached body-meta only for paths that are no longer indexed tasks; unchanged tasks
+    // keep their cached commentCounts/noteBodies/noteSnippets across rebuilds (zero disk I/O).
+    for (const p of [...this.bodyMetaStamp.keys()]) {
+      if (!this.byPath.has(p)) this.clearBodyMeta(p);
+    }
+    for (const p of [...this.commentCounts.keys()]) {
+      if (!this.byPath.has(p)) this.commentCounts.delete(p);
+    }
+    for (const p of [...this.noteBodies]) {
+      if (!this.byPath.has(p)) this.noteBodies.delete(p);
+    }
+    for (const p of [...this.noteSnippets.keys()]) {
+      if (!this.byPath.has(p)) this.noteSnippets.delete(p);
+    }
+
+    // Body-Metadaten (Beschreibung + Kommentarzahl) asynchron mit begrenzter Parallelität
+    // nachladen – und GENAU EINMAL melden, falls sich etwas geändert hat.
+    const toRead = files.filter((f) => {
+      const task = this.byPath.get(f.path);
+      if (!task) return false;
+      const stamp = this.bodyStamp(f, task);
+      return stamp === null || this.bodyMetaStamp.get(f.path) !== stamp;
     });
+    if (toRead.length) {
+      void this.readBodyMetaBatch(toRead, gen).then((anyChanged) => {
+        if (anyChanged && this.buildGen === gen) this.notify();
+      });
+    }
 
     this.built = true;
     if (this.wired) { this.notify(); return; }   // Abos nur EINMAL verdrahten (s. wired)
@@ -280,11 +301,16 @@ export class TaskIndex extends Component {
     if (notify) this.notify();
   }
 
-  private remove(path: string, notify = true): void {
-    const t = this.byPath.get(path);
+  private clearBodyMeta(path: string): void {
     this.commentCounts.delete(path);
     this.noteBodies.delete(path);
     this.noteSnippets.delete(path);
+    this.bodyMetaStamp.delete(path);
+  }
+
+  private remove(path: string, notify = true): void {
+    const t = this.byPath.get(path);
+    this.clearBodyMeta(path);
     if (!t) return;
     this.byPath.delete(path);
     if (this.byId.get(t.id) === path) this.byId.delete(t.id);
@@ -297,9 +323,35 @@ export class TaskIndex extends Component {
   hasNoteBody(path: string): boolean { return this.noteBodies.has(path); }
   noteSnippetOf(path: string): string { return this.noteSnippets.get(path) ?? ""; }
 
+  private bodyStamp(f: TFile, task: Task): string | null {
+    const st = f.stat;
+    if (!st || typeof st.mtime !== "number" || typeof st.size !== "number") return null;
+    return `${st.mtime}:${st.size}:${task.titleInFm ? "1" : "0"}:${task.title}`;
+  }
+
+  /** Read body metadata for a batch of task files with bounded concurrency. */
+  private async readBodyMetaBatch(files: readonly TFile[], gen: number): Promise<boolean> {
+    let cursor = 0;
+    let anyChanged = false;
+    const workers = Math.min(BODY_READ_CONCURRENCY, files.length);
+    const worker = async (): Promise<void> => {
+      while (cursor < files.length && this.buildGen === gen) {
+        const f = files[cursor++];
+        if (await this.readBodyMeta(f, false)) anyChanged = true;
+      }
+    };
+    await Promise.all(Array.from({ length: workers }, () => worker()));
+    return anyChanged;
+  }
+
   /** Body EINMAL lesen: Kommentar-Anzahl und Notizinhalt ableiten (cachedRead ist gecacht).
    *  Gibt zurück, ob sich etwas geändert hat. `notify = false` unterdrückt die Meldung. */
   private async readBodyMeta(f: TFile, notify = true): Promise<boolean> {
+    const taskBefore = this.byPath.get(f.path);
+    if (!taskBefore) return false;
+    const stampBefore = this.bodyStamp(f, taskBefore);
+    if (stampBefore !== null && this.bodyMetaStamp.get(f.path) === stampBefore) return false;
+
     let content: string;
     try { content = await this.app.vault.cachedRead(f); }
     catch { return false; }
@@ -317,6 +369,11 @@ export class TaskIndex extends Component {
     const prevSnippet = this.noteSnippets.get(f.path) ?? "";
     if (hasBody) this.noteBodies.add(f.path); else this.noteBodies.delete(f.path);
     if (snippet) this.noteSnippets.set(f.path, snippet); else this.noteSnippets.delete(f.path);
+
+    const stampAfter = this.bodyStamp(f, task);
+    if (stampAfter !== null && stampAfter === stampBefore) {
+      this.bodyMetaStamp.set(f.path, stampAfter);
+    }
 
     const changed = n !== prevN || hasBody !== prevHasBody || snippet !== prevSnippet;
     if (changed && notify) this.notify();
