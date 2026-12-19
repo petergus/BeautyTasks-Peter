@@ -38,6 +38,8 @@ import { t, setLocale } from "./i18n";
 import { tip } from "./tooltip";
 import { BeautyTasksSettingTab } from "./settingsTab";
 import { TaskSearchModal } from "./searchModal";
+import { planTaskLocationAudit } from "./locationAudit";
+import { LocationAuditModal } from "./locationAuditModal";
 import { writeExportFile, parseExport, importData, JsonFilePickerModal, pickOsJsonFile } from "./importExport";
 import { ImportTaskNotesModal } from "./importTaskNotes";
 import { WhatsNewModal } from "./whatsNew";
@@ -262,6 +264,11 @@ export default class BeautyTasksPlugin extends Plugin {
     // Vorlagen: anwenden über die Auswahl (das Zielprojekt wird mit der Seite vorbelegt, auf der
     // man steht – wie beim Anlegen einer Aufgabe).
     this.addCommand({ id: "new-from-template", name: t("cmd_new_from_template"), callback: () => new PickTemplateModal(this, this.addContext().project ?? null).open() });
+    this.addCommand({
+      id: "audit-task-locations",
+      name: t("cmd_audit_locations"),
+      callback: () => this.runLocationAudit(),
+    });
     this.addCommand({ id: "search", name: t("cmd_search"), callback: () => this.openSearch() });
     this.addCommand({ id: "whats-new", name: t("cmd_whatsnew"), callback: () => new WhatsNewModal(this).open() });
     this.addCommand({ id: "gcal-sync-now", name: t("cmd_gcal_sync_now"), callback: () => void this.gcalSync.syncNow() });
@@ -2378,6 +2385,16 @@ export default class BeautyTasksPlugin extends Plugin {
     new QuickAddModal(this, c.project, { label: c.label, due: c.due, today: c.today }).open();
   }
   openSearch(): void { new TaskSearchModal(this).open(); }
+
+  /** Dry-run audit of task file folders vs. authoritative `project:` frontmatter. */
+  runLocationAudit(): void {
+    const plan = planTaskLocationAudit(this.app, this.settings, this.index.all());
+    if (!plan.moves.length && !plan.issues.length) {
+      new Notice(plan.storageMode === "global" ? t("audit_global_noop") : t("audit_all_ok", plan.okCount));
+      return;
+    }
+    new LocationAuditModal(this, plan).open();
+  }
 
   // ── Erinnerungen (Stufe A) ──
   /** Prüft alle offenen Aufgaben und feuert Erinnerungen, deren Zeitpunkt ins Fenster

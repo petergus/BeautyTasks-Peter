@@ -442,6 +442,24 @@ body {
 }
 .bt-prop-del svg { width: 13px; height: 13px; }
 .bt-prop-del:hover { color: var(--text-error); background: var(--background-modifier-hover); }
+/* Location-Audit-Preview-Modal */
+.bt-audit-modal .bt-audit-list {
+  max-height: 240px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+  margin: 6px 0 12px; padding: 6px; border-radius: 6px; background: var(--background-secondary);
+}
+.bt-audit-modal .bt-audit-item {
+  font-size: 0.84em; line-height: 1.35; padding: 4px 6px; border-radius: 4px;
+  background: var(--background-primary); border: 1px solid var(--bt-line);
+}
+.bt-audit-modal .bt-audit-item.is-issue { border-color: hsla(var(--color-red-rgb, 239, 68, 68), 0.4); }
+.bt-audit-modal .bt-audit-from { color: var(--text-muted); word-break: break-all; }
+.bt-audit-modal .bt-audit-to { color: var(--text-normal); word-break: break-all; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.bt-audit-modal .bt-audit-reason { color: var(--text-error); margin-top: 2px; }
+.bt-audit-modal .bt-audit-warn { font-size: 0.85em; color: var(--text-warning, var(--text-accent)); margin: 4px 0 8px; }
+.bt-audit-modal .bt-audit-badge {
+  font-size: 0.78em; padding: 0 5px; border-radius: 4px;
+  background: var(--background-modifier-hover); color: var(--text-muted);
+}
 .bt-task-modal .bt-chip {
   display: inline-flex; align-items: center; gap: 5px;
   height: 28px; padding: 0 9px;
